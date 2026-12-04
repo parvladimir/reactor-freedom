@@ -19,7 +19,7 @@ if (str_starts_with($requestPath, '/api/')) {
 
 $basePath = $scriptDir === '/' ? '' : $scriptDir;
 $csrf = Csrf::token();
-$assetVersion = '42';
+$assetVersion = '44';
 ?>
 <!doctype html>
 <html lang="en">
@@ -31,7 +31,16 @@ $assetVersion = '42';
   <title>REACTOR: Freedom</title>
   <link rel="manifest" href="<?= htmlspecialchars($basePath, ENT_QUOTES) ?>/manifest.webmanifest">
   <link rel="icon" href="<?= htmlspecialchars($basePath, ENT_QUOTES) ?>/assets/icons/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="<?= htmlspecialchars($basePath, ENT_QUOTES) ?>/assets/css/app.css?v=<?= $assetVersion ?>">
+  <script>
+    (function () {
+      var lang = localStorage.getItem("reactor_lang");
+      if (lang === "ru" || lang === "en" || lang === "de") document.documentElement.lang = lang;
+    })();
+  </script>
 </head>
 <body>
   <svg width="0" height="0" class="sprite" aria-hidden="true" focusable="false">
@@ -51,6 +60,13 @@ $assetVersion = '42';
       </filter>
     </defs>
     <symbol id="i-reactor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 1.8v3M12 19.2v3M1.8 12h3M19.2 12h3M4.8 4.8l2.1 2.1M17.1 17.1l2.1 2.1M19.2 4.8l-2.1 2.1M6.9 17.1l-2.1 2.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11.2 12 4l8 7.2V20a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 20Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9.5 21.5v-6h5v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 3.5v3M16 3.5v3M3.5 10h17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-coffee" viewBox="0 0 24 24"><path d="M5 9h11v6.5A3.5 3.5 0 0 1 12.5 19h-4A3.5 3.5 0 0 1 5 15.5V9Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M16 10h2.2A2.8 2.8 0 0 1 21 12.8 2.8 2.8 0 0 1 18.2 15.6H16M8 5c.4 1 .4 2 0 3M12 5c.4 1 .4 2 0 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M6 21h10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M3.5 8.5h17v3a2.5 2.5 0 0 0 0 5v3h-17v-3a2.5 2.5 0 0 0 0-5v-3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M9 9v10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-dasharray="2 3" stroke-linecap="round"/></symbol>
+    <symbol id="i-gift" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 11h17V8.5A1.5 1.5 0 0 0 19 7H5A1.5 1.5 0 0 0 3.5 8.5V11ZM12 7v13" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7c0-2-1.2-3.5-3-3.5S7 6 12 7c0-2 1.2-3.5 3-3.5S17 6 12 7Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+    <symbol id="i-plane" viewBox="0 0 24 24"><path d="M3 13.5 21 4l-4.8 16.4-4.2-5.4L3 13.5Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m12 15.2 2.2 5.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 5 5 9-11" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M10.3 2.6c.7-1 2.7-1 3.4 0l.8 1.2c.2.3.7.5 1 .4l1.4-.3c1.2-.3 2.6 1.1 2.3 2.3l-.3 1.4c-.1.4.1.8.4 1l1.2.8c1 .7 1 2.7 0 3.4l-1.2.8c-.3.2-.5.7-.4 1l.3 1.4c.3 1.2-1.1 2.6-2.3 2.3l-1.4-.3c-.4-.1-.8.1-1 .4l-.8 1.2c-.7 1-2.7 1-3.4 0l-.8-1.2c-.2-.3-.7-.5-1-.4l-1.4.3c-1.2.3-2.6-1.1-2.3-2.3l.3-1.4c.1-.4-.1-.8-.4-1l-1.2-.8c-1-.7-1-2.7 0-3.4l1.2-.8c.3-.2.5-.7.4-1l-.3-1.4C4.1 5 5.5 3.6 6.7 3.9l1.4.3c.4.1.8-.1 1-.4l.8-1.2Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.1" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
     <symbol id="i-smoke" viewBox="0 0 24 24"><path d="M4 15h11.8a2 2 0 0 1 0 4H4z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M18 15v4M20.7 14.4c.5-.7.8-1.3.8-2 0-1-.7-1.6-1.1-2.1-.4-.5-.8-.9-.8-1.5 0-.5.2-.9.6-1.4M16.7 13.4c.5-.7.8-1.3.8-2 0-1-.7-1.6-1.1-2.1-.4-.5-.8-.9-.8-1.5 0-.5.2-.9.6-1.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M4 4 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
     <symbol id="i-vape" viewBox="0 0 24 24"><rect x="4" y="12" width="13" height="7" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M17 14h3v3h-3M8 12V8.5c0-1.3 1-2.4 2.3-2.4 1 0 1.7-.7 1.7-1.7V3M5 4 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>

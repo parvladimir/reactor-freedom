@@ -38,7 +38,7 @@ final class ApiController
         $this->emailVerifications = new EmailVerificationRepository($pdo);
         $this->app = new AppRepository($pdo);
         $this->social = new SocialRepository($pdo);
-        $this->dashboard = new DashboardService($this->app);
+        $this->dashboard = new DashboardService($this->app, $this->social);
         $this->emailService = new EmailService($this->config);
         $this->avatarService = new AvatarService();
     }
@@ -98,6 +98,7 @@ final class ApiController
             'POST /api/social/like' => $this->socialLike(),
             'POST /api/social/support' => $this->socialSupport(),
             'POST /api/social/invite' => $this->socialInvite(),
+            'POST /api/social/quiet-nudge' => $this->socialQuietNudge(),
             'GET /api/social/notifications/poll' => $this->socialNotificationsPoll(),
             'POST /api/social/notifications/read' => $this->socialNotificationsRead(),
             'GET /api/rewards' => $this->rewards(),
@@ -614,6 +615,21 @@ final class ApiController
         }
 
         Response::ok($this->social->summary((int) $user['id']) + ['invite_sent' => true]);
+    }
+
+    private function socialQuietNudge(): never
+    {
+        $userId = AuthMiddleware::userId();
+        $data = Input::json();
+        $friendId = isset($data['user_id']) && is_numeric($data['user_id']) ? (int) $data['user_id'] : 0;
+        if ($friendId < 1) {
+            Response::error('Invalid user.', 422, 'invalid_user');
+        }
+
+        $this->social->quietNudge($userId, $friendId);
+        $summary = $this->social->summary($userId);
+        $summary['dashboard'] = $this->dashboard->build($this->users->findById($userId) ?? ['id' => $userId]);
+        Response::ok($summary);
     }
 
     private function socialNotificationsRead(): never

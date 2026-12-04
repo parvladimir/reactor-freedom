@@ -263,6 +263,62 @@ final class SocialRepository
         return (int) $stmt->fetchColumn();
     }
 
+    public function quietAlliesToday(int $userId, int $limit = 6): array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT users.id, users.name, users.email, users.avatar_code,
+                    users.avatar_file IS NOT NULL AS has_avatar,
+                    daily_checkins.smoke_clean, daily_checkins.alcohol_clean
+             FROM social_follows
+             INNER JOIN users ON users.id = social_follows.following_id
+             INNER JOIN daily_checkins ON daily_checkins.user_id = users.id
+               AND daily_checkins.checkin_date = CURDATE()
+             WHERE social_follows.follower_id = :user_id
+               AND users.email_verified_at IS NOT NULL
+               AND (daily_checkins.smoke_clean = 1 OR daily_checkins.alcohol_clean = 1)
+             ORDER BY daily_checkins.updated_at DESC
+             LIMIT :limit'
+        );
+        $stmt->bindValue('user_id', $userId, PDO::PARAM_INT);
+        $stmt->bindValue('limit', max(1, min(12, $limit)), PDO::PARAM_INT);
+        $stmt->execute();
+
+        return array_map(fn (array $user): array => $this->publicUser($user) + [
+            'smoke_clean' => (bool) ($user['smoke_clean'] ?? false),
+            'alcohol_clean' => (bool) ($user['alcohol_clean'] ?? false),
+        ], $stmt->fetchAll());
+    }
+
+    public function quietNudge(int $actorId, int $friendId): bool
+    {
+        if ($actorId === $friendId || !$this->userExists($friendId)) {
+            return false;
+        }
+
+        $follow = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM social_follows
+             WHERE follower_id = :actor_id AND following_id = :friend_id'
+        );
+        $follow->execute(['actor_id' => $actorId, 'friend_id' => $friendId]);
+        if ((int) $follow->fetchColumn() === 0) {
+            return false;
+        }
+
+        $already = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM social_notifications
+             WHERE user_id = :friend_id AND actor_id = :actor_id
+               AND notification_type = "quiet_checkin"
+               AND created_at >= CURDATE()'
+        );
+        $already->execute(['friend_id' => $friendId, 'actor_id' => $actorId]);
+        if ((int) $already->fetchColumn() > 0) {
+            return true;
+        }
+
+        $this->notify($friendId, $actorId, null, 'quiet_checkin');
+        return true;
+    }
+
     private function notify(int $userId, int $actorId, ?int $activityLogId, string $type, string $body = ''): void
     {
         $stmt = $this->pdo->prepare(

@@ -5,17 +5,28 @@ namespace Reactor\Services;
 
 use DateTimeImmutable;
 use Reactor\Repositories\AppRepository;
+use Reactor\Repositories\SocialRepository;
 
 final class DashboardService
 {
+    private const REWARD_ICONS = [
+        'spark' => 'bolt',
+        'launch' => 'reactor',
+        'control' => 'shield',
+        'iron' => 'flame',
+        'reactor' => 'star',
+        'stark_mode' => 'moon',
+        'no_rollback' => 'trophy',
+    ];
+
     private const REWARD_CATALOG = [
-        ['code' => 'coffee', 'amount' => 4, 'title_key' => 'treats.coffee'],
-        ['code' => 'cinema', 'amount' => 14, 'title_key' => 'treats.cinema'],
-        ['code' => 'dinner', 'amount' => 22, 'title_key' => 'treats.dinner'],
-        ['code' => 'child_gift', 'amount' => 35, 'title_key' => 'treats.child_gift'],
-        ['code' => 'clothes', 'amount' => 60, 'title_key' => 'treats.clothes'],
-        ['code' => 'tech', 'amount' => 120, 'title_key' => 'treats.tech'],
-        ['code' => 'trip', 'amount' => 300, 'title_key' => 'treats.trip'],
+        ['code' => 'coffee', 'amount' => 4, 'title_key' => 'treats.coffee', 'icon' => 'coffee'],
+        ['code' => 'cinema', 'amount' => 14, 'title_key' => 'treats.cinema', 'icon' => 'ticket'],
+        ['code' => 'dinner', 'amount' => 22, 'title_key' => 'treats.dinner', 'icon' => 'smile'],
+        ['code' => 'child_gift', 'amount' => 35, 'title_key' => 'treats.child_gift', 'icon' => 'gift'],
+        ['code' => 'clothes', 'amount' => 60, 'title_key' => 'treats.clothes', 'icon' => 'star'],
+        ['code' => 'tech', 'amount' => 120, 'title_key' => 'treats.tech', 'icon' => 'bolt'],
+        ['code' => 'trip', 'amount' => 300, 'title_key' => 'treats.trip', 'icon' => 'plane'],
     ];
 
     private const LEVELS = [
@@ -28,8 +39,10 @@ final class DashboardService
         ['code' => 'freedom', 'xp' => 2000],
     ];
 
-    public function __construct(private readonly AppRepository $repository)
-    {
+    public function __construct(
+        private readonly AppRepository $repository,
+        private readonly SocialRepository $social,
+    ) {
     }
 
     public function build(array $user): array
@@ -50,9 +63,10 @@ final class DashboardService
         $todayCheckin = $this->repository->getTodayCheckin($userId);
         $recentCravings = $this->repository->cravingsLastDays($userId, 7);
         $recentIncidents = $this->repository->incidentsLastDays($userId, 7);
-        $recentCheckins = $this->repository->dailyCheckinsLastDays($userId, 7);
+        $recentCheckins = $this->repository->dailyCheckinsLastDays($userId, 30);
         $missions = $this->dailyMissions($userId, $habits, $todayCheckin);
         $triggerMap = $this->triggerMap($recentCravings, $recentIncidents);
+        $checkinDone = $this->activeCheckinDone($habits, $todayCheckin);
 
         return [
             'user' => [
@@ -86,12 +100,16 @@ final class DashboardService
             'today_checkin' => [
                 'smoke_clean' => (bool) ($todayCheckin['smoke_clean'] ?? false),
                 'alcohol_clean' => (bool) ($todayCheckin['alcohol_clean'] ?? false),
+                'done' => $checkinDone,
             ],
+            'streak_calendar' => $this->streakCalendar($habits, $recentCheckins, 30),
+            'energy' => $this->energyMeter($missions),
+            'quiet_allies' => $this->social->quietAlliesToday($userId),
             'rewards' => $rewards,
             'missions' => $missions,
             'missions_summary' => $this->missionSummary($missions),
             'trigger_map' => $triggerMap,
-            'weekly_report' => $this->weeklyReport($habits, $recentCravings, $recentIncidents, $recentCheckins, $triggerMap),
+            'weekly_report' => $this->weeklyReport($habits, $recentCravings, $recentIncidents, $this->checkinsInLastDays($recentCheckins, 7), $triggerMap),
             'unlocked_now' => $unlockedNow,
             'logs' => $this->repository->logs($userId),
         ];
@@ -101,7 +119,34 @@ final class DashboardService
     {
         $hasSmoking = isset($habits['smoking']);
         $hasAlcohol = isset($habits['alcohol']);
+        $checkinDone = $this->activeCheckinDone($habits, $todayCheckin);
         $missions = [];
+
+        $missions[] = [
+            'code' => 'daily_checkin',
+            'icon' => 'star',
+            'title_key' => 'dashboard.mission_daily_checkin_title',
+            'body_key' => 'dashboard.mission_daily_checkin_body',
+            'reward_key' => 'dashboard.mission_reward_xp',
+            'reward_xp' => 25,
+            'energy' => 20,
+            'core' => true,
+            'completed' => $checkinDone,
+            'action' => 'checkin',
+        ];
+
+        $missions[] = [
+            'code' => 'sos_craving',
+            'icon' => 'shield',
+            'title_key' => 'dashboard.mission_sos_craving_title',
+            'body_key' => 'dashboard.mission_sos_craving_body',
+            'reward_key' => 'dashboard.mission_reward_xp',
+            'reward_xp' => 20,
+            'energy' => 16,
+            'core' => true,
+            'completed' => $this->repository->completedCravingsToday($userId) > 0 || $this->repository->hasXpAwardToday($userId, 'mission_sos_craving'),
+            'action' => 'craving',
+        ];
 
         if ($hasSmoking) {
             $missions[] = [
@@ -109,11 +154,12 @@ final class DashboardService
                 'icon' => 'bolt',
                 'title_key' => 'dashboard.mission_after_lunch_title',
                 'body_key' => 'dashboard.mission_after_lunch_body',
-                'reward_key' => 'dashboard.mission_reward_full',
+                'reward_key' => 'dashboard.mission_reward_xp',
                 'reward_xp' => 15,
                 'energy' => 12,
                 'completed' => $this->repository->hasXpAwardToday($userId, 'mission_after_lunch_craving'),
                 'action' => 'complete:after_lunch_craving',
+                'self_report' => true,
             ];
         }
 
@@ -123,34 +169,25 @@ final class DashboardService
                 'icon' => 'moon',
                 'title_key' => 'dashboard.mission_evening_no_alcohol_title',
                 'body_key' => 'dashboard.mission_evening_no_alcohol_body',
-                'reward_key' => 'dashboard.mission_reward_full',
+                'reward_key' => 'dashboard.mission_reward_xp',
                 'reward_xp' => 25,
                 'energy' => 18,
                 'completed' => $this->repository->hasXpAwardToday($userId, 'mission_evening_no_alcohol'),
                 'action' => 'complete:evening_no_alcohol',
+                'self_report' => true,
             ];
         }
-
-        $missions[] = [
-            'code' => 'sos_craving',
-            'icon' => 'shield',
-            'title_key' => 'dashboard.mission_sos_craving_title',
-            'body_key' => 'dashboard.mission_sos_craving_body',
-            'reward_key' => 'dashboard.mission_reward_full',
-            'reward_xp' => 20,
-            'energy' => 16,
-            'completed' => $this->repository->completedCravingsToday($userId) > 0 || $this->repository->hasXpAwardToday($userId, 'mission_sos_craving'),
-            'action' => 'craving',
-        ];
 
         $missions[] = [
             'code' => 'steps_3000',
             'icon' => 'bolt',
             'title_key' => 'dashboard.mission_steps_title',
             'body_key' => 'dashboard.mission_steps_body',
-            'reward_key' => 'dashboard.mission_reward_full',
+            'reward_key' => 'dashboard.mission_reward_xp',
             'reward_xp' => 12,
             'energy' => 14,
+            'optional' => true,
+            'self_report' => true,
             'completed' => $this->repository->hasXpAwardToday($userId, 'mission_steps_3000'),
             'action' => 'complete:steps_3000',
         ];
@@ -160,9 +197,11 @@ final class DashboardService
             'icon' => 'money',
             'title_key' => 'dashboard.mission_buy_self_title',
             'body_key' => 'dashboard.mission_buy_self_body',
-            'reward_key' => 'dashboard.mission_reward_full',
+            'reward_key' => 'dashboard.mission_reward_xp',
             'reward_xp' => 12,
             'energy' => 10,
+            'optional' => true,
+            'self_report' => true,
             'completed' => $this->repository->hasXpAwardToday($userId, 'mission_buy_self_3'),
             'action' => 'complete:buy_self_3',
         ];
@@ -172,7 +211,7 @@ final class DashboardService
             'icon' => 'star',
             'title_key' => 'dashboard.mission_trigger_note_title',
             'body_key' => 'dashboard.mission_trigger_note_body',
-            'reward_key' => 'dashboard.mission_reward_full',
+            'reward_key' => 'dashboard.mission_reward_xp',
             'reward_xp' => 15,
             'energy' => 12,
             'completed' => $this->repository->hasDailyCommitmentToday($userId) || $this->repository->hasXpAwardToday($userId, 'mission_trigger_note'),
@@ -185,9 +224,10 @@ final class DashboardService
                 'icon' => 'moon',
                 'title_key' => 'dashboard.mission_sleep_without_alcohol_title',
                 'body_key' => 'dashboard.mission_sleep_without_alcohol_body',
-                'reward_key' => 'dashboard.mission_reward_full',
+                'reward_key' => 'dashboard.mission_reward_xp',
                 'reward_xp' => 18,
                 'energy' => 15,
+                'self_report' => true,
                 'completed' => $this->repository->hasXpAwardToday($userId, 'mission_sleep_without_alcohol'),
                 'action' => 'complete:sleep_without_alcohol',
             ];
@@ -197,9 +237,10 @@ final class DashboardService
                 'icon' => 'moon',
                 'title_key' => 'dashboard.mission_clean_evening_title',
                 'body_key' => 'dashboard.mission_clean_evening_body',
-                'reward_key' => 'dashboard.mission_reward_full',
+                'reward_key' => 'dashboard.mission_reward_xp',
                 'reward_xp' => 25,
                 'energy' => 15,
+                'self_report' => true,
                 'completed' => $this->repository->hasXpAwardToday($userId, 'mission_clean_evening'),
                 'action' => 'complete:clean_evening',
             ];
@@ -390,60 +431,69 @@ final class DashboardService
         $total = max(0, $smokingTotal + $alcoholTotal);
         $target = max(0, (float) ($goal['target_amount'] ?? 0));
         $currency = (string) ($goal['currency'] ?? 'EUR');
-        $progress = $target > 0 ? min(100, round(($total / $target) * 100)) : 0;
+        $progress = $target > 0 ? (int) min(100, round(($total / $target) * 100)) : 0;
         $dailyRate = max(0, $dailySmoking + $dailyAlcohol);
-        $treats = array_map(static fn (array $treat): array => $treat + [
-            'unlocked' => $total >= $treat['amount'],
-            'remaining' => round(max(0, $treat['amount'] - $total), 2),
-            'currency' => $currency,
-        ], self::REWARD_CATALOG);
-        $nextTreat = null;
-        foreach ($treats as $treat) {
-            if (!$treat['unlocked']) {
-                $nextTreat = $treat;
-                break;
-            }
+        $remaining = round(max(0, $target - $total), 2);
+        $daysRemaining = ($target > 0 && $dailyRate > 0) ? (int) ceil($remaining / $dailyRate) : null;
+        $etaDate = $daysRemaining !== null ? (new DateTimeImmutable('today'))->modify('+' . $daysRemaining . ' days')->format('Y-m-d') : null;
+        $packPrice = 0.0;
+        if (isset($habits['smoking']) && ($habits['smoking']['smoking_product'] ?? 'tobacco') !== 'vape') {
+            $packPrice = (float) ($habits['smoking']['pack_price'] ?? 0);
         }
-
+        $packsRemaining = ($remaining > 0 && $packPrice > 0) ? (int) ceil($remaining / $packPrice) : null;
+        $treats = $this->personalizedTreats($total, $target, $currency);
         $nextTarget = null;
-        if (is_array($nextTreat)) {
-            $remaining = (float) $nextTreat['remaining'];
-            $nextTarget = [
-                'type' => 'treat',
-                'title_key' => $nextTreat['title_key'],
-                'title' => '',
-                'amount' => (float) $nextTreat['amount'],
-                'remaining' => $remaining,
-                'progress_percent' => (int) min(100, round(($total / max(1, (float) $nextTreat['amount'])) * 100)),
-                'days_remaining' => $dailyRate > 0 ? (int) ceil($remaining / $dailyRate) : null,
-            ];
-        } elseif ($target > $total) {
-            $remaining = max(0, $target - $total);
+        if ($target > 0) {
             $nextTarget = [
                 'type' => 'goal',
                 'title_key' => '',
                 'title' => (string) ($goal['title'] ?? ''),
                 'amount' => $target,
-                'remaining' => round($remaining, 2),
+                'remaining' => $remaining,
                 'progress_percent' => $progress,
-                'days_remaining' => $dailyRate > 0 ? (int) ceil($remaining / $dailyRate) : null,
+                'days_remaining' => $daysRemaining,
+                'eta_date' => $etaDate,
+                'packs_remaining' => $packsRemaining,
             ];
+        } else {
+            foreach ($treats as $treat) {
+                if (!$treat['unlocked']) {
+                    $nextTarget = [
+                        'type' => 'treat',
+                        'title_key' => $treat['title_key'],
+                        'title' => '',
+                        'amount' => (float) $treat['amount'],
+                        'remaining' => (float) $treat['remaining'],
+                        'progress_percent' => (int) min(100, round(($total / max(1, (float) $treat['amount'])) * 100)),
+                        'days_remaining' => $dailyRate > 0 ? (int) ceil(((float) $treat['remaining']) / $dailyRate) : null,
+                        'eta_date' => null,
+                        'packs_remaining' => null,
+                    ];
+                    break;
+                }
+            }
         }
 
         return [
             'daily_smoking_saving' => round($dailySmoking, 2),
             'daily_alcohol_saving' => round($dailyAlcohol, 2),
+            'saved_smoking' => round($smokingTotal, 2),
+            'saved_alcohol' => round($alcoholTotal, 2),
             'saved_today' => round($dailySmoking + $dailyAlcohol, 2),
             'daily_rate' => round($dailyRate, 2),
             'saved_week' => round($smokingLastWeek + $alcoholLastWeek, 2),
             'month_projection' => round($dailyRate * 30, 2),
             'saved_total' => round($total, 2),
+            'sparkline' => $this->savingsSparkline($habits, $dailySmoking, $dailyAlcohol, 14),
             'goal' => [
                 'title' => $goal['title'] ?? '',
                 'target_amount' => round($target, 2),
                 'currency' => $currency,
                 'progress_percent' => $progress,
-                'remaining' => round(max(0, $target - $total), 2),
+                'remaining' => $remaining,
+                'days_remaining' => $daysRemaining,
+                'eta_date' => $etaDate,
+                'packs_remaining' => $packsRemaining,
             ],
             'next_target' => $nextTarget,
             'treats' => $treats,
@@ -486,13 +536,14 @@ final class DashboardService
 
     private function decorateRewards(array $rewards, array $rewardCodes): array
     {
-        return array_map(static fn (array $reward): array => [
+        return array_map(fn (array $reward): array => [
             'code' => $reward['code'],
             'title_key' => $reward['title_key'],
             'description_key' => $reward['description_key'],
             'required_hours' => (int) $reward['required_hours'],
             'rarity' => $reward['rarity'],
             'reward_type' => $reward['reward_type'],
+            'icon' => self::REWARD_ICONS[$reward['code']] ?? 'trophy',
             'unlocked' => isset($rewardCodes[$reward['code']]),
         ], $rewards);
     }
@@ -594,6 +645,131 @@ final class DashboardService
         }
 
         return sprintf('%02d:00-%02d:00', $hour, ($hour + 1) % 24);
+    }
+
+    private function personalizedTreats(float $total, float $target, string $currency): array
+    {
+        $items = [];
+        if ($target > 0) {
+            $scale = max(1.0, $target / 300);
+            foreach (self::REWARD_CATALOG as $treat) {
+                if ($treat['code'] === 'trip') {
+                    continue;
+                }
+                $amount = round(max(3, (float) $treat['amount'] * $scale), 2);
+                if ($amount >= $target * 0.8) {
+                    continue;
+                }
+                $treat['amount'] = $amount;
+                $items[] = $treat;
+            }
+        } else {
+            foreach (self::REWARD_CATALOG as $treat) {
+                $items[] = $treat;
+            }
+        }
+
+        return array_map(static fn (array $treat): array => [
+            'code' => $treat['code'],
+            'title_key' => $treat['title_key'],
+            'icon' => $treat['icon'] ?? 'star',
+            'amount' => round((float) $treat['amount'], 2),
+            'unlocked' => $total >= (float) $treat['amount'],
+            'remaining' => round(max(0, (float) $treat['amount'] - $total), 2),
+            'currency' => $currency,
+            'aside' => true,
+        ], $items);
+    }
+
+    private function savingsSparkline(array $habits, float $dailySmoking, float $dailyAlcohol, int $days = 14): array
+    {
+        $days = max(7, min(30, $days));
+        $today = new DateTimeImmutable('today');
+        $smokingStart = isset($habits['smoking']['current_streak_start_at'])
+            ? new DateTimeImmutable((string) $habits['smoking']['current_streak_start_at'])
+            : null;
+        $alcoholStart = isset($habits['alcohol']['current_streak_start_at'])
+            ? new DateTimeImmutable((string) $habits['alcohol']['current_streak_start_at'])
+            : null;
+        $running = 0.0;
+        $points = [];
+
+        for ($offset = $days - 1; $offset >= 0; $offset--) {
+            $day = $today->modify('-' . $offset . ' days')->setTime(23, 59, 59);
+            $dayAmount = 0.0;
+            if ($smokingStart !== null && $smokingStart <= $day) {
+                $dayAmount += $dailySmoking;
+            }
+            if ($alcoholStart !== null && $alcoholStart <= $day) {
+                $dayAmount += $dailyAlcohol;
+            }
+            $running += $dayAmount;
+            $points[] = [
+                'date' => $day->format('Y-m-d'),
+                'day_amount' => round($dayAmount, 2),
+                'amount' => round($running, 2),
+            ];
+        }
+
+        return $points;
+    }
+
+    private function streakCalendar(array $habits, array $checkins, int $days = 30): array
+    {
+        $indexed = [];
+        foreach ($checkins as $checkin) {
+            $date = (string) ($checkin['checkin_date'] ?? '');
+            if ($date !== '') {
+                $indexed[$date] = $checkin;
+            }
+        }
+
+        $today = new DateTimeImmutable('today');
+        $calendar = [];
+        for ($offset = $days - 1; $offset >= 0; $offset--) {
+            $day = $today->modify('-' . $offset . ' days');
+            $key = $day->format('Y-m-d');
+            $row = $indexed[$key] ?? ['smoke_clean' => 0, 'alcohol_clean' => 0];
+            $calendar[] = [
+                'date' => $key,
+                'weekday' => (int) $day->format('N'),
+                'smoke_clean' => (bool) ($row['smoke_clean'] ?? false),
+                'alcohol_clean' => (bool) ($row['alcohol_clean'] ?? false),
+                'done' => $this->activeCheckinDone($habits, $row),
+                'today' => $offset === 0,
+            ];
+        }
+
+        return $calendar;
+    }
+
+    private function energyMeter(array $missions): array
+    {
+        $current = 0;
+        $max = 0;
+        foreach ($missions as $mission) {
+            $energy = (int) ($mission['energy'] ?? 0);
+            $max += $energy;
+            if (!empty($mission['completed'])) {
+                $current += $energy;
+            }
+        }
+
+        return [
+            'current' => $current,
+            'max' => $max,
+            'percent' => $max > 0 ? (int) round(($current / $max) * 100) : 0,
+        ];
+    }
+
+    private function checkinsInLastDays(array $checkins, int $days): array
+    {
+        $from = (new DateTimeImmutable('today'))->modify('-' . max(0, $days - 1) . ' days')->format('Y-m-d');
+
+        return array_values(array_filter(
+            $checkins,
+            static fn (array $checkin): bool => (string) ($checkin['checkin_date'] ?? '') >= $from
+        ));
     }
 
     private function floatOrNull(mixed $value): ?float

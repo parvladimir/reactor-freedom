@@ -970,7 +970,12 @@ function animateDashboardProgress(data, motion, currency) {
     if (rewardValue) rewardValue.textContent = `${Math.round(rewardPercent)}%`;
     if (xpValue) xpValue.textContent = t("progression.xp_value", { xp: Math.round(xp) });
     if (xpFill) xpFill.style.width = `${xpPercent}%`;
-    if (savedValue) savedValue.textContent = money(saved, currency);
+    if (savedValue) {
+      const vaultTarget = savedValue.dataset.vaultTarget;
+      savedValue.textContent = vaultTarget !== undefined && vaultTarget !== ""
+        ? t("dashboard.vault_compact", { saved: money(saved, currency), target: money(vaultTarget, currency) })
+        : money(saved, currency);
+    }
     if (raw < 1) {
       requestAnimationFrame(frame);
     } else {
@@ -2271,7 +2276,7 @@ function renderGoalVault(data, currency, compact = false) {
         <span class="badge">${esc(goal.progress_percent || 0)}%</span>
       </div>
       <div class="vault-hero">
-        <strong id="${compact ? "savedTotalHome" : "savedTotalAnimated"}">${esc(t("dashboard.vault_compact", { saved: money(moneyData.saved_total, currency), target: money(goal.target_amount, currency) }))}</strong>
+        <strong id="${compact ? "savedTotalHome" : "savedTotalAnimated"}" data-vault-target="${esc(goal.target_amount || 0)}">${esc(t("dashboard.vault_compact", { saved: money(moneyData.saved_total, currency), target: money(goal.target_amount, currency) }))}</strong>
         <div class="progress-bar"><div class="progress-fill" style="width:${Number(goal.progress_percent || 0)}%"></div></div>
         <p class="muted">${esc([eta, daysLeft, packs].filter(Boolean).join(" · "))}</p>
       </div>

@@ -660,7 +660,8 @@ final class DashboardService
                 if ($amount >= $target * 0.8) {
                     continue;
                 }
-                $items[] = $treat + ['amount' => $amount];
+                $treat['amount'] = $amount;
+                $items[] = $treat;
             }
         } else {
             foreach (self::REWARD_CATALOG as $treat) {

@@ -742,6 +742,7 @@
     "medical_danger_title": "A safer plan matters",
     "medical_danger_body": "There may be signs of physical dependence. Do not stop alcohol abruptly without a doctor. Consider Hausarzt or Suchtberatung.",
     "risk_score": "{score}/100",
+    "medical_score_hint": "risk score, not progress",
     "daily_risk_kicker": "Protection today",
     "daily_risk_title": "Relapse risk today",
     "risk_low": "low",

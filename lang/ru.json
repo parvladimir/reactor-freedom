@@ -742,6 +742,7 @@
     "medical_danger_title": "Нужен безопасный план",
     "medical_danger_body": "Есть признаки возможной физической зависимости. Не прекращай алкоголь резко без врача. Лучше обсудить план с Hausarzt или Suchtberatung.",
     "risk_score": "{score}/100",
+    "medical_score_hint": "оценка риска, не прогресс",
     "daily_risk_kicker": "Защита сегодня",
     "daily_risk_title": "Риск срыва сегодня",
     "risk_low": "низкий",

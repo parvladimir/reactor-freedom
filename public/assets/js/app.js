@@ -323,6 +323,14 @@ function setDashTab(tab) {
   render();
 }
 
+function resetDashboardScroll() {
+  window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+  document.documentElement.scrollTop = 0;
+  document.body.scrollTop = 0;
+  app.scrollTop = 0;
+  app.scrollLeft = 0;
+}
+
 function dashboardNoticeToast() {
   if (!state.notice) return "";
   return `
@@ -1424,6 +1432,7 @@ function dashboardChromeMq() {
 }
 
 function unpinDashboardChrome() {
+  document.body.classList.remove("has-dash-chrome");
   document.querySelectorAll("body > .dash-tabs, body > .sos-fab").forEach((el) => el.remove());
 }
 
@@ -1434,13 +1443,16 @@ function pinDashboardChrome() {
 function syncDashboardChrome() {
   const tabs = document.querySelector(".dash-tabs");
   const sos = document.querySelector(".sos-fab");
+  const pinToViewport = state.screen === "dashboard" && dashboardChromeMq().matches;
+  document.body.classList.toggle("has-dash-chrome", pinToViewport && Boolean(tabs));
+
   if (state.screen !== "dashboard") {
     unpinDashboardChrome();
     return;
   }
   if (!tabs && !sos) return;
 
-  if (dashboardChromeMq().matches) {
+  if (pinToViewport) {
     if (tabs && tabs.parentElement !== document.body) document.body.appendChild(tabs);
     if (sos && sos.parentElement !== document.body) document.body.appendChild(sos);
     return;
@@ -2617,7 +2629,8 @@ function renderDashboardView() {
 
   if (state.enterDashboardAtTop) {
     state.enterDashboardAtTop = false;
-    requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "auto" }));
+    resetDashboardScroll();
+    requestAnimationFrame(resetDashboardScroll);
   }
 
   app.querySelector("#socialBtn")?.addEventListener("click", () => openSocialModal("feed"));

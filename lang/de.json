@@ -742,6 +742,7 @@
     "medical_danger_title": "Ein sicherer Plan ist wichtig",
     "medical_danger_body": "Es kann Hinweise auf körperliche Abhängigkeit geben. Alkohol nicht abrupt ohne Arzt stoppen. Sprich mit Hausarzt oder Suchtberatung.",
     "risk_score": "{score}/100",
+    "medical_score_hint": "Risikowert, kein Fortschritt",
     "daily_risk_kicker": "Schutz heute",
     "daily_risk_title": "Rückfallrisiko heute",
     "risk_low": "niedrig",

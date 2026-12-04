@@ -933,7 +933,7 @@ function animateDashboardProgress(data, motion, currency) {
   const xpFill = app.querySelector("#xpProgressAnimated");
   const savedValue = app.querySelector("#savedTotalAnimated");
   const ringWrap = app.querySelector(".ring-wrap");
-  const radius = 96;
+  const radius = 88;
   const circumference = 2 * Math.PI * radius;
   const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const durationMs = reduceMotion ? 0 : 2100;
@@ -1417,7 +1417,55 @@ function renderBoot() {
   app.innerHTML = `<section class="auth-shell"><div class="auth-card"><p class="eyebrow">REACTOR</p><h1>REACTOR: Freedom</h1><p class="muted">Loading control panel...</p></div></section>`;
 }
 
+const DASH_CHROME_MQ = "(max-width: 940px)";
+
+function dashboardChromeMq() {
+  return window.matchMedia(DASH_CHROME_MQ);
+}
+
+function unpinDashboardChrome() {
+  document.querySelectorAll("body > .dash-tabs, body > .sos-fab").forEach((el) => el.remove());
+}
+
+function pinDashboardChrome() {
+  syncDashboardChrome();
+}
+
+function syncDashboardChrome() {
+  const tabs = document.querySelector(".dash-tabs");
+  const sos = document.querySelector(".sos-fab");
+  if (state.screen !== "dashboard") {
+    unpinDashboardChrome();
+    return;
+  }
+  if (!tabs && !sos) return;
+
+  if (dashboardChromeMq().matches) {
+    if (tabs && tabs.parentElement !== document.body) document.body.appendChild(tabs);
+    if (sos && sos.parentElement !== document.body) document.body.appendChild(sos);
+    return;
+  }
+
+  const main = app.querySelector("main.dashboard-grid");
+  if (tabs && tabs.parentElement !== app) app.insertBefore(tabs, main);
+  if (sos && sos.parentElement !== app) app.appendChild(sos);
+}
+
+function watchDashboardChrome() {
+  const mq = dashboardChromeMq();
+  const onChange = () => syncDashboardChrome();
+  if (mq.addEventListener) mq.addEventListener("change", onChange);
+  else mq.addListener(onChange);
+}
+
+function watchModalChrome() {
+  const apply = () => document.body.classList.toggle("is-modal-open", modalRoot.childElementCount > 0);
+  apply();
+  new MutationObserver(apply).observe(modalRoot, { childList: true });
+}
+
 function render() {
+  unpinDashboardChrome();
   if (state.screen === "boot") return renderBoot();
   if (state.screen === "auth") return renderAuth();
   if (state.screen === "onboarding") return renderOnboarding();
@@ -2147,24 +2195,27 @@ function dashboardSmokingUi(data) {
   };
 }
 
-function progressRingMarkup(percent, label, caption, valueId, extraClass = "") {
-  const radius = 96;
+function progressRingMarkup(percent, label, innerLabel, valueId, extraClass = "", aside = "") {
+  const radius = 88;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference - circumference * (Number(percent || 0) / 100);
   return `
-    <div class="ring-wrap ${esc(extraClass)}">
-      <svg class="reactor-svg" viewBox="0 0 260 260" aria-label="${esc(label)}">
-        <circle class="ring-back" cx="130" cy="130" r="${radius}"></circle>
-        <circle class="ring-ticks" cx="130" cy="130" r="${radius}"></circle>
-        <circle class="ring-progress" cx="130" cy="130" r="${radius}" style="stroke-dasharray:${circumference};stroke-dashoffset:${offset};"></circle>
-        <circle class="ring-inner" cx="130" cy="130" r="62"></circle>
-      </svg>
-      <div class="ring-center">
-        <div>
-          <strong id="${esc(valueId)}">${Math.round(Number(percent || 0))}%</strong>
-          <span>${esc(caption)}</span>
+    <div class="ring-stack">
+      <div class="ring-wrap ${esc(extraClass)}">
+        <svg class="reactor-svg" viewBox="0 0 260 260" aria-label="${esc(label)}">
+          <circle class="ring-back" cx="130" cy="130" r="${radius}"></circle>
+          <circle class="ring-ticks" cx="130" cy="130" r="${radius}"></circle>
+          <circle class="ring-progress" cx="130" cy="130" r="${radius}" style="stroke-dasharray:${circumference};stroke-dashoffset:${offset};"></circle>
+          <circle class="ring-inner" cx="130" cy="130" r="70"></circle>
+        </svg>
+        <div class="ring-center">
+          <div>
+            <strong id="${esc(valueId)}">${Math.round(Number(percent || 0))}%</strong>
+            <span>${esc(innerLabel)}</span>
+          </div>
         </div>
       </div>
+      ${aside ? `<p class="ring-aside">${esc(aside)}</p>` : ""}
     </div>`;
 }
 
@@ -2338,7 +2389,7 @@ function renderHomeTab(data, motion, currency) {
   const caption = t("dashboard.ring_goal_caption", { percent: goal.progress_percent || 0, goal: goal.title || t("dashboard.personal_goal") });
   return `
     <section class="hero-card glass-card home-hero">
-      ${progressRingMarkup(motion.reactorFrom, t("dashboard.progress_ring"), caption, "reactorPercentValue", "goal-ring")}
+      ${progressRingMarkup(motion.reactorFrom, t("dashboard.progress_ring"), t("dashboard.goal"), "reactorPercentValue", "goal-ring", caption)}
       <div class="hero-copy">
         <p class="eyebrow">${esc(t("dashboard.control_active", { name: data.user.name }))}</p>
         <h2>${esc(homeStatusLine(data))}</h2>
@@ -2371,6 +2422,7 @@ function renderHomeTab(data, motion, currency) {
 
 function renderProgressTab(data, motion, currency, healthReactor) {
   const nextReward = data.reactor?.next_reward;
+  const innerLabel = nextReward ? t(nextReward.title_key) : t("dashboard.reactor");
   const caption = nextReward
     ? t("dashboard.ring_reward_caption", { percent: data.reactor.percent || 0, reward: t(nextReward.title_key) })
     : t("dashboard.all_rewards");
@@ -2380,7 +2432,7 @@ function renderProgressTab(data, motion, currency, healthReactor) {
   const progression = data.progression || {};
   return `
     <section class="hero-card glass-card progress-hero">
-      ${progressRingMarkup(motion.rewardFrom ?? data.reactor.percent, t("dashboard.progress_ring"), caption, "rewardPercentValue", "reward-ring")}
+      ${progressRingMarkup(motion.rewardFrom ?? data.reactor.percent, t("dashboard.progress_ring"), innerLabel, "rewardPercentValue", "reward-ring", caption)}
       <div class="hero-copy">
         <p class="eyebrow">${esc(t("progression.kicker"))}</p>
         <h2>${esc(t(progression.title_key))}</h2>
@@ -2560,12 +2612,6 @@ function renderDashboardView() {
       ${tabBody}
     </main>
     ${renderSosFab()}
-    <nav class="mobile-nav" aria-label="${esc(t("navigation.label"))}">
-      <button class="${tab === "home" ? "active" : ""}" data-dash-tab="home" type="button">${icon("home")}<span>${esc(t("navigation.home"))}</span></button>
-      <button class="${tab === "progress" ? "active" : ""}" data-dash-tab="progress" type="button">${icon("trophy")}<span>${esc(t("navigation.progress"))}</span></button>
-      <button class="${tab === "money" ? "active" : ""}" data-dash-tab="money" type="button">${icon("money")}<span>${esc(t("navigation.money"))}</span></button>
-      <button class="${tab === "protection" ? "active" : ""}" data-dash-tab="protection" type="button">${icon("shield")}<span>${esc(t("navigation.protection"))}</span></button>
-    </nav>
     ${dashboardNoticeToast()}
     <div class="social-toast-stack" id="socialToastStack" aria-live="polite"></div>`;
 
@@ -2606,6 +2652,7 @@ function renderDashboardView() {
   scheduleNoticeClear();
   startSocialNotificationPolling();
   updateSocialBadges();
+  pinDashboardChrome();
 }
 
 function renderNextSignal(data) {
@@ -2632,15 +2679,22 @@ function renderNextSignal(data) {
 
 function renderMedicalRiskBanner(risk) {
   const stateName = risk.state || "normal";
+  const score = clampPercent(Number(risk.score || 0));
+  const bandKey = stateName === "danger" ? "risk_high" : stateName === "caution" ? "risk_medium" : "risk_low";
   return `
     <section class="medical-risk-banner risk-${esc(stateName)}">
-      <span class="risk-orb">${icon("shield")}</span>
-      <div>
+      <div class="medical-risk-copy">
         <p class="eyebrow">${esc(t("recovery_assistant.medical_kicker"))}</p>
         <strong>${esc(t(`recovery_assistant.medical_${stateName}_title`))}</strong>
         <span>${esc(t(`recovery_assistant.medical_${stateName}_body`))}</span>
       </div>
-      <b>${esc(t("recovery_assistant.risk_score", { score: risk.score }))}</b>
+      <div class="medical-risk-meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${score}" aria-label="${esc(t("recovery_assistant.risk_score", { score }))}">
+        <div class="medical-risk-meter-head">
+          <b>${esc(t("recovery_assistant.risk_score", { score }))}</b>
+          <small>${esc(t(`recovery_assistant.${bandKey}`))} · ${esc(t("recovery_assistant.medical_score_hint"))}</small>
+        </div>
+        <div class="progress-bar medical-risk-bar"><div class="progress-fill" style="width:${score}%"></div></div>
+      </div>
     </section>`;
 }
 
@@ -4869,4 +4923,6 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && state.user?.id) void pollSocialNotifications();
 });
 
+watchDashboardChrome();
+watchModalChrome();
 init();

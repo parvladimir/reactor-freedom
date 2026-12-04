@@ -7027,7 +7027,7 @@ a {
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 200;
+    z-index: 20;
     display: grid;
     width: 100%;
     max-width: none;
@@ -7047,7 +7047,7 @@ a {
     position: fixed;
     right: 14px;
     bottom: calc(76px + env(safe-area-inset-bottom, 0px));
-    z-index: 210;
+    z-index: 22;
     display: inline-flex;
     gap: 8px;
     align-items: center;
@@ -7064,6 +7064,12 @@ a {
     width: 20px;
     height: 20px;
   }
+}
+
+body.is-modal-open > .dash-tabs,
+body.is-modal-open > .sos-fab {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 @media (max-width: 680px) {

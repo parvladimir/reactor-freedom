@@ -1417,16 +1417,51 @@ function renderBoot() {
   app.innerHTML = `<section class="auth-shell"><div class="auth-card"><p class="eyebrow">REACTOR</p><h1>REACTOR: Freedom</h1><p class="muted">Loading control panel...</p></div></section>`;
 }
 
+const DASH_CHROME_MQ = "(max-width: 940px)";
+
+function dashboardChromeMq() {
+  return window.matchMedia(DASH_CHROME_MQ);
+}
+
 function unpinDashboardChrome() {
   document.querySelectorAll("body > .dash-tabs, body > .sos-fab").forEach((el) => el.remove());
 }
 
 function pinDashboardChrome() {
-  if (!window.matchMedia("(max-width: 940px)").matches) return;
-  const tabs = app.querySelector(".dash-tabs");
-  const sos = app.querySelector(".sos-fab");
-  if (tabs) document.body.appendChild(tabs);
-  if (sos) document.body.appendChild(sos);
+  syncDashboardChrome();
+}
+
+function syncDashboardChrome() {
+  const tabs = document.querySelector(".dash-tabs");
+  const sos = document.querySelector(".sos-fab");
+  if (state.screen !== "dashboard") {
+    unpinDashboardChrome();
+    return;
+  }
+  if (!tabs && !sos) return;
+
+  if (dashboardChromeMq().matches) {
+    if (tabs && tabs.parentElement !== document.body) document.body.appendChild(tabs);
+    if (sos && sos.parentElement !== document.body) document.body.appendChild(sos);
+    return;
+  }
+
+  const main = app.querySelector("main.dashboard-grid");
+  if (tabs && tabs.parentElement !== app) app.insertBefore(tabs, main);
+  if (sos && sos.parentElement !== app) app.appendChild(sos);
+}
+
+function watchDashboardChrome() {
+  const mq = dashboardChromeMq();
+  const onChange = () => syncDashboardChrome();
+  if (mq.addEventListener) mq.addEventListener("change", onChange);
+  else mq.addListener(onChange);
+}
+
+function watchModalChrome() {
+  const apply = () => document.body.classList.toggle("is-modal-open", modalRoot.childElementCount > 0);
+  apply();
+  new MutationObserver(apply).observe(modalRoot, { childList: true });
 }
 
 function render() {
@@ -4888,4 +4923,6 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && state.user?.id) void pollSocialNotifications();
 });
 
+watchDashboardChrome();
+watchModalChrome();
 init();

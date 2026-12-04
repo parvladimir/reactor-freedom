@@ -22,11 +22,16 @@
   box-sizing: border-box;
 }
 
+html {
+  height: 100%;
+  height: -webkit-fill-available;
+  height: 100dvh;
+}
+
 html,
 body {
   min-height: 100%;
   min-height: 100dvh;
-  overflow-x: clip;
 }
 
 body {
@@ -174,6 +179,7 @@ a {
   width: min(1120px, 100%);
   margin: 0 auto;
   padding: calc(env(safe-area-inset-top) + 18px) 16px 34px;
+  overflow-x: clip;
 }
 
 .hidden {
@@ -7021,7 +7027,44 @@ a {
 }
 
 @media (max-width: 940px) {
-  .dash-tabs,
+  /* In-flow copy under the header cannot sit mid-screen while chrome is pinned. */
+  .app-shell > .dash-tabs {
+    display: none;
+  }
+
+  body.has-dash-chrome {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    height: -webkit-fill-available;
+    height: 100dvh;
+    max-height: 100%;
+    max-height: -webkit-fill-available;
+    max-height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  body.has-dash-chrome > #modal-root {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    pointer-events: none;
+  }
+
+  body.has-dash-chrome > #modal-root:not(:empty) {
+    pointer-events: auto;
+  }
+
+  body.has-dash-chrome .app-shell {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    overflow-x: clip;
+    overflow-y: auto;
+    padding-bottom: 20px;
+  }
+
   body > .dash-tabs {
     position: fixed;
     left: 0;
@@ -7031,15 +7074,25 @@ a {
     display: grid;
     width: 100%;
     max-width: none;
-    min-height: 64px;
+    min-height: 56px;
     margin: 0;
-    padding: 6px 6px calc(8px + env(safe-area-inset-bottom, 0px));
+    padding: 6px max(6px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(6px, env(safe-area-inset-left, 0px));
     border: 0;
     border-top: 1px solid var(--line);
     border-radius: 0;
     background: rgba(7, 12, 24, .97);
-    box-shadow: 0 -18px 40px rgba(0, 0, 0, .45);
+    box-shadow: none;
     backdrop-filter: blur(20px);
+    transform: none;
+  }
+
+  body.has-dash-chrome > .dash-tabs {
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    flex: 0 0 auto;
+    width: 100%;
   }
 
   .sos-fab,
@@ -7058,6 +7111,11 @@ a {
     box-shadow: 0 16px 36px rgba(255, 92, 127, .38);
     color: #fff;
     font-weight: 800;
+  }
+
+  body.has-dash-chrome > .sos-fab {
+    position: absolute;
+    bottom: calc(12px + 56px + env(safe-area-inset-bottom, 0px));
   }
 
   .sos-fab svg {

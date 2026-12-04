@@ -1424,6 +1424,7 @@ function dashboardChromeMq() {
 }
 
 function unpinDashboardChrome() {
+  document.body.classList.remove("has-dash-chrome");
   document.querySelectorAll("body > .dash-tabs, body > .sos-fab").forEach((el) => el.remove());
 }
 
@@ -1434,13 +1435,16 @@ function pinDashboardChrome() {
 function syncDashboardChrome() {
   const tabs = document.querySelector(".dash-tabs");
   const sos = document.querySelector(".sos-fab");
+  const pinToViewport = state.screen === "dashboard" && dashboardChromeMq().matches;
+  document.body.classList.toggle("has-dash-chrome", pinToViewport && Boolean(tabs));
+
   if (state.screen !== "dashboard") {
     unpinDashboardChrome();
     return;
   }
   if (!tabs && !sos) return;
 
-  if (dashboardChromeMq().matches) {
+  if (pinToViewport) {
     if (tabs && tabs.parentElement !== document.body) document.body.appendChild(tabs);
     if (sos && sos.parentElement !== document.body) document.body.appendChild(sos);
     return;

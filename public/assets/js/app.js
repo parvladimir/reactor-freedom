@@ -323,6 +323,14 @@ function setDashTab(tab) {
   render();
 }
 
+function resetDashboardScroll() {
+  window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+  document.documentElement.scrollTop = 0;
+  document.body.scrollTop = 0;
+  app.scrollTop = 0;
+  app.scrollLeft = 0;
+}
+
 function dashboardNoticeToast() {
   if (!state.notice) return "";
   return `
@@ -2621,7 +2629,8 @@ function renderDashboardView() {
 
   if (state.enterDashboardAtTop) {
     state.enterDashboardAtTop = false;
-    requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "auto" }));
+    resetDashboardScroll();
+    requestAnimationFrame(resetDashboardScroll);
   }
 
   app.querySelector("#socialBtn")?.addEventListener("click", () => openSocialModal("feed"));

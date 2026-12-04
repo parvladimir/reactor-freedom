@@ -15,8 +15,23 @@
         <path d="M12 1.8v3M12 19.2v3M1.8 12h3M19.2 12h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
       </svg>
     </div>
-    <h1>REACTOR: Freedom</h1>
-    <p>The control panel is offline. Reconnect and reload to sync private data.</p>
+    <h1 id="offlineTitle">REACTOR: Freedom</h1>
+    <p id="offlineBody">The control panel is offline. Reconnect and reload to sync private data.</p>
+    <button class="primary-button" id="offlineReload" type="button">Reload</button>
   </main>
+  <script>
+    var copy = {
+      ru: { title: "Реактор: Свобода", body: "Панель сейчас офлайн. Подключись к сети и обнови страницу, чтобы синхронизировать данные.", reload: "Обновить" },
+      en: { title: "REACTOR: Freedom", body: "The control panel is offline. Reconnect and reload to sync private data.", reload: "Reload" },
+      de: { title: "REACTOR: Freedom", body: "Die Steuerung ist offline. Verbinde dich neu und lade neu, um private Daten zu synchronisieren.", reload: "Neu laden" }
+    };
+    var lang = localStorage.getItem("reactor_lang");
+    var text = copy[lang] || copy.en;
+    document.documentElement.lang = copy[lang] ? lang : "en";
+    document.getElementById("offlineTitle").textContent = text.title;
+    document.getElementById("offlineBody").textContent = text.body;
+    document.getElementById("offlineReload").textContent = text.reload;
+    document.getElementById("offlineReload").addEventListener("click", function () { location.reload(); });
+  </script>
 </body>
 </html>

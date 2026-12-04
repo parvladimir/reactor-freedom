@@ -1,10 +1,11 @@
-const CACHE_NAME = "reactor-freedom-static-v42";
+const CACHE_NAME = "reactor-freedom-static-v43";
 const STATIC_ASSETS = [
   "./",
   "./offline.html",
-  "./assets/css/app.css?v=42",
-  "./assets/js/app.js?v=42",
+  "./assets/css/app.css?v=43",
+  "./assets/js/app.js?v=43",
   "./assets/icons/icon.svg",
+  "./assets/img/living-contour-body.png",
   "./manifest.webmanifest"
 ];
 

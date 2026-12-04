@@ -16,6 +16,9 @@ const state = {
   notice: "",
   photoPreviewUrl: null,
   enterDashboardAtTop: false,
+  dashTab: "home",
+  calendarRange: 7,
+  checkinBusy: false,
   pendingVerificationEmail: "",
   loading: false,
   social: {
@@ -267,6 +270,57 @@ function money(amount, currency = "EUR") {
   } catch {
     return `${Number(amount || 0).toFixed(2)} ${currency}`;
   }
+}
+
+function renderAlert(message, type = "error") {
+  if (!message) return "";
+  const isSuccess = type === "success";
+  return `
+    <div class="alert ${isSuccess ? "success" : "alert-error"}">
+      <span class="alert-mark">${icon(isSuccess ? "shield" : "bolt")}</span>
+      <div>
+        <strong>${esc(message)}</strong>
+        ${isSuccess ? "" : `<small>${esc(t("errors.next_step"))}</small>`}
+      </div>
+    </div>`;
+}
+
+function formatGoalDate(value) {
+  if (!value) return "";
+  const parsed = Date.parse(`${value}T00:00:00`);
+  if (!Number.isFinite(parsed)) return value;
+  try {
+    return new Intl.DateTimeFormat(state.lang, { day: "numeric", month: "long" }).format(parsed);
+  } catch {
+    return value;
+  }
+}
+
+function todayCheckinDone(data = state.dashboard) {
+  return Boolean(data?.today_checkin?.done);
+}
+
+function homeStatusLine(data) {
+  const days = Number(data?.reactor?.control_days || 0);
+  if (days <= 1) return t("dashboard.status_line_start");
+  if (days >= 30) return t("dashboard.status_line_month");
+  if (days >= 7) return t("dashboard.status_line_week");
+  return t("dashboard.status_line");
+}
+
+function treatIcon(treat) {
+  return treat?.icon || ({ coffee: "coffee", cinema: "ticket", dinner: "smile", child_gift: "gift", clothes: "star", tech: "bolt", trip: "plane" }[treat?.code] || "star");
+}
+
+function rewardIcon(reward) {
+  return reward?.icon || "trophy";
+}
+
+function setDashTab(tab) {
+  const allowed = ["home", "progress", "money", "protection"];
+  state.dashTab = allowed.includes(tab) ? tab : "home";
+  state.enterDashboardAtTop = true;
+  render();
 }
 
 function dashboardNoticeToast() {
@@ -800,7 +854,8 @@ function dashboardMotion(data) {
   const key = `reactor_dashboard_snapshot_${data.user.id}`;
   const levelSeenKey = `reactor_level_seen_${data.user.id}`;
   const stage = data.reactor.next_reward?.code || "complete";
-  const targetPercent = Number(data.reactor.percent || 0);
+  const targetPercent = Number(data.money?.goal?.progress_percent || 0);
+  const rewardPercent = Number(data.reactor.percent || 0);
   const progression = data.progression || {};
   let previous = null;
   let seenLevel = 0;
@@ -828,7 +883,7 @@ function dashboardMotion(data) {
     : 0;
   const savedDelta = Math.max(0, Number(data.money.saved_total || 0) - Number(previous?.saved_total || 0));
   const xpDelta = Math.max(0, Number(progression.xp || 0) - Number(previous?.xp || 0));
-  const reactorDelta = sameStage ? Math.max(0, targetPercent - Number(previous?.percent || 0)) : 0;
+  const reactorDelta = sameStage ? Math.max(0, rewardPercent - Number(previous?.reward_percent || previous?.percent || 0)) : 0;
   const levelChanged = Boolean(previous) && currentLevel > previousLevel;
   const shouldCelebrateLevel = currentLevel > 1 && currentLevel > seenLevel;
   const unlockedRewards = Array.isArray(data.unlocked_now) ? data.unlocked_now : [];
@@ -843,8 +898,10 @@ function dashboardMotion(data) {
     key,
     stage,
     hadPrevious: Boolean(previous),
-    reactorFrom: sameStage ? Math.min(targetPercent, Math.max(0, Number(previous?.percent || 0))) : 0,
+    reactorFrom: Math.min(targetPercent, Math.max(0, Number(previous?.goal_percent || previous?.percent || 0))),
     reactorTo: targetPercent,
+    rewardFrom: sameStage ? Math.min(rewardPercent, Math.max(0, Number(previous?.reward_percent || 0))) : 0,
+    rewardTo: rewardPercent,
     xpFrom: sameLevel ? Math.min(Number(progression.xp || 0), Math.max(0, Number(previous?.xp || 0))) : Number(progression.level_start_xp || 0),
     xpPercentFrom: sameLevel ? Math.min(Number(progression.progress_percent || 0), Math.max(0, Number(previous?.xp_percent || 0))) : 0,
     savedFrom: Math.min(Number(data.money.saved_total || 0), Math.max(0, Number(previous?.saved_total || 0))),
@@ -868,8 +925,10 @@ function dashboardMotion(data) {
 
 function animateDashboardProgress(data, motion, currency) {
   const progression = data.progression || {};
-  const ring = app.querySelector(".hero-card .ring-progress");
+  const ring = app.querySelector(".hero-card .ring-progress, .goal-ring .ring-progress");
+  const rewardRing = app.querySelector(".reward-ring .ring-progress");
   const reactorValue = app.querySelector("#reactorPercentValue");
+  const rewardValue = app.querySelector("#rewardPercentValue");
   const xpValue = app.querySelector("#xpValueAnimated");
   const xpFill = app.querySelector("#xpProgressAnimated");
   const savedValue = app.querySelector("#savedTotalAnimated");
@@ -885,6 +944,8 @@ function animateDashboardProgress(data, motion, currency) {
   localStorage.setItem(motion.key, JSON.stringify({
     stage: motion.stage,
     percent: motion.reactorTo,
+    goal_percent: motion.reactorTo,
+    reward_percent: motion.rewardTo,
     level: progression.level,
     xp: progression.xp,
     xp_percent: progression.progress_percent,
@@ -898,12 +959,15 @@ function animateDashboardProgress(data, motion, currency) {
     const raw = durationMs === 0 ? 1 : Math.min(1, (now - startedAt) / durationMs);
     const eased = 1 - Math.pow(1 - raw, 3);
     const percent = motion.reactorFrom + (motion.reactorTo - motion.reactorFrom) * eased;
+    const rewardPercent = (motion.rewardFrom ?? 0) + ((motion.rewardTo ?? 0) - (motion.rewardFrom ?? 0)) * eased;
     const xp = motion.xpFrom + (Number(progression.xp || 0) - motion.xpFrom) * eased;
     const xpPercent = motion.xpPercentFrom + (Number(progression.progress_percent || 0) - motion.xpPercentFrom) * eased;
     const saved = motion.savedFrom + (Number(data.money.saved_total || 0) - motion.savedFrom) * eased;
 
     if (ring) ring.style.strokeDashoffset = String(circumference - circumference * percent / 100);
+    if (rewardRing) rewardRing.style.strokeDashoffset = String(circumference - circumference * rewardPercent / 100);
     if (reactorValue) reactorValue.textContent = `${Math.round(percent)}%`;
+    if (rewardValue) rewardValue.textContent = `${Math.round(rewardPercent)}%`;
     if (xpValue) xpValue.textContent = t("progression.xp_value", { xp: Math.round(xp) });
     if (xpFill) xpFill.style.width = `${xpPercent}%`;
     if (savedValue) savedValue.textContent = money(saved, currency);
@@ -1422,9 +1486,33 @@ function attachLanguagePicker(container = app) {
 
 function renderAuth() {
   const isRegister = state.authMode === "register";
+  const manifestoOpen = window.matchMedia("(min-width: 681px)").matches;
   app.innerHTML = `
     <section class="auth-shell">
-      <div class="reactor-intro glass-card">
+      <div class="auth-card">
+        ${renderBrand(true)}
+        <div style="height:14px"></div>
+        ${renderLanguagePicker()}
+        <div style="height:18px"></div>
+        <h2>${esc(t(isRegister ? "auth.register_title" : "auth.login_title"))}</h2>
+        <p class="muted">${esc(t(isRegister ? "auth.register_subtitle" : "auth.login_subtitle"))}</p>
+        ${state.error ? renderAlert(state.error) : ""}
+        ${state.notice ? renderAlert(state.notice, "success") : ""}
+        <form id="authForm" class="form-grid">
+          ${isRegister ? `<label>${esc(t("auth.name"))}<input name="name" autocomplete="name" required minlength="2" maxlength="80" value="${esc(state.authForm.name)}"></label>` : ""}
+          <label>${esc(t("auth.email"))}<input name="email" type="email" autocomplete="email" required value="${esc(state.authForm.email)}"></label>
+          ${renderPasswordInput("password", t("auth.password"), isRegister ? "new-password" : "current-password")}
+          ${isRegister ? renderPasswordInput("password_confirmation", t("auth.password_confirm"), "new-password") : ""}
+          ${isRegister ? `<label class="checkbox-line"><input name="marketing_opt_in" type="checkbox" value="1" ${state.authForm.marketing_opt_in ? "checked" : ""}><span>${esc(t("auth.marketing_opt_in"))}</span></label>` : ""}
+          <div class="form-actions">
+            <button class="primary-button full" type="submit" ${state.loading ? "disabled" : ""}>${esc(t(isRegister ? "auth.create_account" : "auth.sign_in"))}</button>
+            <button class="text-button" type="button" id="switchAuth">${esc(t(isRegister ? "auth.have_account" : "auth.need_account"))}</button>
+          </div>
+        </form>
+        ${!isRegister && state.pendingVerificationEmail ? `<button class="secondary-button" type="button" id="resendVerification" ${state.loading ? "disabled" : ""}>${esc(t("auth.resend_verification"))}</button>` : ""}
+      </div>
+      <details class="reactor-intro glass-card auth-manifesto" ${manifestoOpen ? "open" : ""}>
+        <summary class="auth-manifesto-summary">${esc(t("auth.manifesto_summary"))}</summary>
         <div class="reactor-logo-large">
           <svg class="reactor-svg" viewBox="0 0 260 260" aria-hidden="true">
             <circle class="ring-back" cx="130" cy="130" r="96"></circle>
@@ -1454,29 +1542,7 @@ function renderAuth() {
           <span class="chip">${icon("money")}${esc(t("auth.chip_money"))}</span>
           <span class="chip">${icon("trophy")}${esc(t("auth.chip_rewards"))}</span>
         </div>
-      </div>
-      <div class="auth-card">
-        ${renderBrand(true)}
-        <div style="height:14px"></div>
-        ${renderLanguagePicker()}
-        <div style="height:18px"></div>
-        <h2>${esc(t(isRegister ? "auth.register_title" : "auth.login_title"))}</h2>
-        <p class="muted">${esc(t(isRegister ? "auth.register_subtitle" : "auth.login_subtitle"))}</p>
-        ${state.error ? `<div class="alert">${esc(state.error)}</div>` : ""}
-        ${state.notice ? `<div class="alert success">${esc(state.notice)}</div>` : ""}
-        <form id="authForm" class="form-grid">
-          ${isRegister ? `<label>${esc(t("auth.name"))}<input name="name" autocomplete="name" required minlength="2" maxlength="80" value="${esc(state.authForm.name)}"></label>` : ""}
-          <label>${esc(t("auth.email"))}<input name="email" type="email" autocomplete="email" required value="${esc(state.authForm.email)}"></label>
-          ${renderPasswordInput("password", t("auth.password"), isRegister ? "new-password" : "current-password")}
-          ${isRegister ? renderPasswordInput("password_confirmation", t("auth.password_confirm"), "new-password") : ""}
-          ${isRegister ? `<label class="checkbox-line"><input name="marketing_opt_in" type="checkbox" value="1" ${state.authForm.marketing_opt_in ? "checked" : ""}><span>${esc(t("auth.marketing_opt_in"))}</span></label>` : ""}
-          <div class="form-actions">
-            <button class="primary-button full" type="submit" ${state.loading ? "disabled" : ""}>${esc(t(isRegister ? "auth.create_account" : "auth.sign_in"))}</button>
-            <button class="text-button" type="button" id="switchAuth">${esc(t(isRegister ? "auth.have_account" : "auth.need_account"))}</button>
-          </div>
-        </form>
-        ${!isRegister && state.pendingVerificationEmail ? `<button class="secondary-button" type="button" id="resendVerification" ${state.loading ? "disabled" : ""}>${esc(t("auth.resend_verification"))}</button>` : ""}
-      </div>
+      </details>
     </section>`;
 
   attachLanguagePicker();
@@ -1610,7 +1676,7 @@ function renderOnboarding() {
       <div class="step-meter">${flow.map((_, index) => `<span class="${index <= state.onboarding.step ? "active" : ""}"></span>`).join("")}</div>
       <section class="glass-card step-card">
         ${renderOnboardingStep(key)}
-        ${state.error ? `<div class="alert">${esc(state.error)}</div>` : ""}
+        ${state.error ? renderAlert(state.error) : ""}
         <div class="form-actions">
           ${state.onboarding.step > 0 ? `<button class="secondary-button" type="button" id="backStep">${esc(t("common.back"))}</button>` : ""}
           ${key === "summary"
@@ -2076,25 +2142,394 @@ function dashboardSmokingUi(data) {
   };
 }
 
-function renderDashboardView() {
-  const data = state.dashboard;
-  if (!data) return renderBoot();
-  const percent = Number(data.reactor.percent || 0);
-  const progression = data.progression || { level: 1, xp: data.stats.xp || 0, progress_percent: 0, title_key: "progression.levels.spark.title" };
-  const motion = dashboardMotion(data);
+function progressRingMarkup(percent, label, caption, valueId, extraClass = "") {
   const radius = 96;
   const circumference = 2 * Math.PI * radius;
-  const offset = circumference - circumference * motion.reactorFrom / 100;
+  const offset = circumference - circumference * (Number(percent || 0) / 100);
+  return `
+    <div class="ring-wrap ${esc(extraClass)}">
+      <svg class="reactor-svg" viewBox="0 0 260 260" aria-label="${esc(label)}">
+        <circle class="ring-back" cx="130" cy="130" r="${radius}"></circle>
+        <circle class="ring-ticks" cx="130" cy="130" r="${radius}"></circle>
+        <circle class="ring-progress" cx="130" cy="130" r="${radius}" style="stroke-dasharray:${circumference};stroke-dashoffset:${offset};"></circle>
+        <circle class="ring-inner" cx="130" cy="130" r="62"></circle>
+      </svg>
+      <div class="ring-center">
+        <div>
+          <strong id="${esc(valueId)}">${Math.round(Number(percent || 0))}%</strong>
+          <span>${esc(caption)}</span>
+        </div>
+      </div>
+    </div>`;
+}
+
+function dashTabButton(tab, iconName, label) {
+  return `<button type="button" class="${state.dashTab === tab ? "active" : ""}" data-dash-tab="${esc(tab)}">${icon(iconName)}<span>${esc(label)}</span></button>`;
+}
+
+function renderSosFab() {
+  return `<button class="sos-fab" id="sosFab" type="button" aria-label="${esc(t("craving.button"))}">${icon("shield")}<span>${esc(t("dashboard.sos_fab"))}</span></button>`;
+}
+
+function renderStreakCalendar(data, range = state.calendarRange) {
+  const days = Array.isArray(data.streak_calendar) ? data.streak_calendar : [];
+  const slice = range === 30 ? days : days.slice(-7);
+  const empty = !slice.some((day) => day.done);
+  return `
+    <section class="panel streak-calendar-panel">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">${esc(t("dashboard.daily_kicker"))}</p>
+          <h3>${esc(t("dashboard.clean_streak", { days: data.reactor.control_days }))}</h3>
+        </div>
+        <div class="segmented calendar-range" role="group">
+          <button type="button" class="${range === 7 ? "active" : ""}" data-calendar-range="7">${esc(t("dashboard.calendar_7"))}</button>
+          <button type="button" class="${range === 30 ? "active" : ""}" data-calendar-range="30">${esc(t("dashboard.calendar_30"))}</button>
+        </div>
+      </div>
+      ${empty ? `<p class="empty-state-copy">${esc(t("dashboard.calendar_empty"))}</p>` : ""}
+      <div class="streak-calendar range-${range}">
+        ${slice.map((day) => {
+          const date = new Date(`${day.date}T00:00:00`);
+          const label = Number.isFinite(date.getTime()) ? date.toLocaleDateString(state.lang, { weekday: "short", day: "numeric" }) : day.date;
+          return `<span class="streak-day ${day.done ? "done" : ""} ${day.today ? "today" : ""}" title="${esc(label)}"><b>${esc(String(date.getDate() || ""))}</b><small>${esc(day.today ? t("dashboard.calendar_today") : label)}</small></span>`;
+        }).join("")}
+      </div>
+    </section>`;
+}
+
+function renderTodayAction(data) {
   const hasSmoking = data.habit_types.includes("smoking");
   const hasAlcohol = data.habit_types.includes("alcohol");
   const smokingUi = dashboardSmokingUi(data);
+  const today = data.today_checkin || {};
+  const done = Boolean(today.done);
+  const evening = new Date().getHours() >= 18;
+  const smokeDone = Boolean(today.smoke_clean);
+  const alcoholDone = Boolean(today.alcohol_clean);
+  return `
+    <section class="panel daily-check-panel today-action-panel ${done ? "is-done" : ""} ${evening && !done ? "is-evening" : ""}">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">${esc(t("dashboard.daily_kicker"))}</p>
+          <h3>${esc(t(done ? "dashboard.home_today_done" : (evening ? "dashboard.close_the_day" : "dashboard.home_today_open")))}</h3>
+        </div>
+        <span class="badge">${esc(t(done ? "dashboard.checkin_done" : "dashboard.checkin"))}</span>
+      </div>
+      <p class="muted">${esc(t(done ? "dashboard.checkin_closed_body" : "dashboard.close_the_day_body"))}</p>
+      <div class="check-grid">
+        ${hasSmoking ? `<button class="secondary-button checkin-button ${smokeDone ? "is-done" : ""}" data-checkin="smoke" ${smokeDone || state.checkinBusy ? "disabled" : ""}>${icon(smokeDone ? "check" : smokingUi.icon)}${esc(t(smokeDone ? "dashboard.checkin_done" : smokingUi.cleanKey))}</button>` : ""}
+        ${hasAlcohol ? `<button class="secondary-button checkin-button ${alcoholDone ? "is-done" : ""}" data-checkin="alcohol" ${alcoholDone || state.checkinBusy ? "disabled" : ""}>${icon(alcoholDone ? "check" : "alcohol")}${esc(t(alcoholDone ? "dashboard.checkin_done" : "dashboard.mark_alcohol_clean"))}</button>` : ""}
+        ${!done ? `<button class="primary-button" data-checkin="all" ${state.checkinBusy ? "disabled" : ""}>${icon("star")}${esc(t("dashboard.close_the_day"))}</button>` : ""}
+      </div>
+    </section>`;
+}
+
+function renderSparkline(points, currency) {
+  const series = Array.isArray(points) ? points : [];
+  if (!series.length) return "";
+  const values = series.map((point) => Number(point.amount || 0));
+  const max = Math.max(1, ...values);
+  const width = 280;
+  const height = 64;
+  const step = series.length > 1 ? width / (series.length - 1) : width;
+  const coords = series.map((point, index) => {
+    const x = index * step;
+    const y = height - (Number(point.amount || 0) / max) * (height - 8) - 4;
+    return `${x},${y}`;
+  });
+  const area = `0,${height} ${coords.join(" ")} ${width},${height}`;
+  return `
+    <div class="savings-sparkline" aria-label="${esc(t("dashboard.sparkline_label"))}">
+      <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">
+        <polygon points="${area}" class="spark-fill"></polygon>
+        <polyline points="${coords.join(" ")}" class="spark-line"></polyline>
+      </svg>
+      <div class="spark-meta">
+        <span>${esc(t("dashboard.sparkline_label"))}</span>
+        <strong>${esc(money(values[values.length - 1] || 0, currency))}</strong>
+      </div>
+    </div>`;
+}
+
+function renderGoalVault(data, currency, compact = false) {
+  const moneyData = data.money || {};
+  const goal = moneyData.goal || {};
+  const title = goal.title || t("dashboard.personal_goal");
+  const eta = goal.eta_date ? t("dashboard.goal_eta", { date: formatGoalDate(goal.eta_date) }) : t("dashboard.goal_eta_unknown");
+  const packs = goal.packs_remaining ? t("dashboard.goal_packs_left", { count: goal.packs_remaining }) : "";
+  const daysLeft = goal.days_remaining != null ? t("dashboard.goal_days_left", { days: goal.days_remaining }) : "";
+  const hasSmoking = Number(moneyData.daily_smoking_saving || moneyData.saved_smoking || 0) > 0;
+  const hasAlcohol = Number(moneyData.daily_alcohol_saving || moneyData.saved_alcohol || 0) > 0;
+  return `
+    <section class="panel goal-vault-panel ${compact ? "is-compact" : ""}">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">${esc(t("dashboard.goal_kicker"))}</p>
+          <h3>${esc(title)}</h3>
+        </div>
+        <span class="badge">${esc(goal.progress_percent || 0)}%</span>
+      </div>
+      <div class="vault-hero">
+        <strong id="${compact ? "savedTotalHome" : "savedTotalAnimated"}">${esc(t("dashboard.vault_compact", { saved: money(moneyData.saved_total, currency), target: money(goal.target_amount, currency) }))}</strong>
+        <div class="progress-bar"><div class="progress-fill" style="width:${Number(goal.progress_percent || 0)}%"></div></div>
+        <p class="muted">${esc([eta, daysLeft, packs].filter(Boolean).join(" · "))}</p>
+      </div>
+      ${(hasSmoking || hasAlcohol) ? `
+        <div class="money-split">
+          <span>${esc(t("dashboard.split_kicker"))}</span>
+          ${hasSmoking ? `<b>${icon("smoke")}${esc(t("dashboard.split_smoking"))} ${esc(money(moneyData.saved_smoking, currency))}</b>` : ""}
+          ${hasAlcohol ? `<b>${icon("alcohol")}${esc(t("dashboard.split_alcohol"))} ${esc(money(moneyData.saved_alcohol, currency))}</b>` : ""}
+        </div>` : ""}
+      ${compact ? "" : renderSparkline(moneyData.sparkline, currency)}
+    </section>`;
+}
+
+function renderQuietAllies(data) {
+  const allies = Array.isArray(data.quiet_allies) ? data.quiet_allies : [];
+  const done = todayCheckinDone(data);
+  return `
+    <section class="panel quiet-allies-panel">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">${esc(t("social.kicker"))}</p>
+          <h3>${esc(t("dashboard.quiet_title"))}</h3>
+        </div>
+        <span class="badge">${esc(t("dashboard.quiet_friends_closed", { count: allies.length }))}</span>
+      </div>
+      ${allies.length ? `
+        <div class="quiet-ally-list">
+          ${allies.map((person) => `
+            <div class="quiet-ally">
+              ${avatarMarkup(person.name, person.avatar_code, "", person.id, person.has_avatar)}
+              <div>
+                <strong>${esc(t("dashboard.quiet_both", { name: person.name }))}</strong>
+                ${done ? `<button class="text-button" type="button" data-quiet-nudge="${esc(person.id)}">${esc(t("dashboard.quiet_nudge"))}</button>` : ""}
+              </div>
+            </div>`).join("")}
+        </div>` : `<div class="empty-state-copy">${esc(t("dashboard.quiet_empty"))}</div>`}
+    </section>`;
+}
+
+function renderEnergyMeter(data) {
+  const energy = data.energy || { current: 0, max: 0, percent: 0 };
+  if (!energy.max) return "";
+  return `
+    <section class="panel energy-meter-panel">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">${esc(t("dashboard.energy_title"))}</p>
+          <h3>${esc(t("dashboard.energy_value", { current: energy.current, max: energy.max }))}</h3>
+        </div>
+        <span class="badge">${esc(energy.percent)}%</span>
+      </div>
+      <div class="progress-bar energy-bar"><div class="progress-fill" style="width:${energy.percent}%"></div></div>
+      <p class="muted">${esc(t("dashboard.energy_body"))}</p>
+    </section>`;
+}
+
+function renderHomeTab(data, motion, currency) {
+  const goal = data.money?.goal || {};
+  const caption = t("dashboard.ring_goal_caption", { percent: goal.progress_percent || 0, goal: goal.title || t("dashboard.personal_goal") });
+  return `
+    <section class="hero-card glass-card home-hero">
+      ${progressRingMarkup(motion.reactorFrom, t("dashboard.progress_ring"), caption, "reactorPercentValue", "goal-ring")}
+      <div class="hero-copy">
+        <p class="eyebrow">${esc(t("dashboard.control_active", { name: data.user.name }))}</p>
+        <h2>${esc(homeStatusLine(data))}</h2>
+        <p class="hero-quote personalized-quote"><span>${esc(t("dashboard.personal_signal"))}</span>${esc(personalizedMentorPhrase())}</p>
+        <div class="chip-grid">
+          <span class="chip">${icon("flame")}${esc(t("dashboard.clean_streak", { days: data.reactor.control_days }))}</span>
+          <span class="chip">${icon("shield")}${esc(t("dashboard.craving_wins", { wins: data.stats.craving_wins }))}</span>
+        </div>
+      </div>
+    </section>
+    <section class="action-grid">
+      <button id="cravingBtn" class="craving-button">
+        <span class="button-content">
+          <span class="button-icon">${icon("shield")}</span>
+          <span><strong>${esc(t("craving.button"))}</strong><small>${esc(t("craving.button_subtitle"))}</small></span>
+        </span>
+      </button>
+      <button id="shareBtn" class="share-button">
+        <span class="button-content">
+          <span class="button-icon">${icon("reactor")}</span>
+          <span><strong>${esc(t("share.button"))}</strong><small>${esc(t("share.button_subtitle"))}</small></span>
+        </span>
+      </button>
+    </section>
+    ${renderTodayAction(data)}
+    ${renderGoalVault(data, currency, true)}
+    ${renderStreakCalendar(data, 7)}
+    ${renderQuietAllies(data)}`;
+}
+
+function renderProgressTab(data, motion, currency, healthReactor) {
+  const nextReward = data.reactor?.next_reward;
+  const caption = nextReward
+    ? t("dashboard.ring_reward_caption", { percent: data.reactor.percent || 0, reward: t(nextReward.title_key) })
+    : t("dashboard.all_rewards");
+  const hasSmoking = data.habit_types.includes("smoking");
+  const hasAlcohol = data.habit_types.includes("alcohol");
+  const smokingUi = dashboardSmokingUi(data);
+  const progression = data.progression || {};
+  return `
+    <section class="hero-card glass-card progress-hero">
+      ${progressRingMarkup(motion.rewardFrom ?? data.reactor.percent, t("dashboard.progress_ring"), caption, "rewardPercentValue", "reward-ring")}
+      <div class="hero-copy">
+        <p class="eyebrow">${esc(t("progression.kicker"))}</p>
+        <h2>${esc(t(progression.title_key))}</h2>
+        <p class="muted">${esc(t(progression.body_key))}</p>
+        ${renderNextSignal(data)}
+      </div>
+    </section>
+    ${renderEnergyMeter(data)}
+    ${renderProgressionPanel(data, motion)}
+    ${renderRecoveryVisual(data)}
+    ${renderHealthReactorPanel(healthReactor)}
+    ${renderMissionPanel(data)}
+    ${renderStreakCalendar(data, state.calendarRange)}
+    <section class="stat-grid">
+      ${hasSmoking ? statCard(smokingUi.icon, smokingUi.token, t(smokingUi.withoutKey), duration(data.habits.smoking.hours), t("dashboard.series_days", { days: data.habits.smoking.days })) : ""}
+      ${hasAlcohol ? statCard("alcohol", "token-blue", t("dashboard.without_alcohol"), duration(data.habits.alcohol.hours), t("dashboard.series_days", { days: data.habits.alcohol.days })) : ""}
+      ${statCard("trophy", "token-violet", t("dashboard.level"), t(progression.title_key), t("progression.level_xp", { level: progression.level, xp: progression.xp }))}
+    </section>
+    <section class="panel">
+      <div class="section-head">
+        <div><p class="eyebrow">${esc(t("dashboard.rewards_kicker"))}</p><h3>${esc(t("dashboard.rewards_title"))}</h3></div>
+        <span class="badge">${data.reactor.next_reward ? esc(t("dashboard.next_reward", { reward: t(data.reactor.next_reward.title_key) })) : esc(t("dashboard.all_rewards"))}</span>
+      </div>
+      <div class="rewards-grid">
+        ${data.rewards.map((reward) => `
+          <div class="reward-card ${reward.unlocked ? "unlocked" : "locked"}">
+            <div class="icon-token ${reward.unlocked ? "token-violet" : ""}">${icon(rewardIcon(reward))}</div>
+            <strong>${esc(t(reward.title_key))}</strong>
+            <span>${esc(t(reward.description_key))}</span>
+            <span class="rarity ${esc(reward.rarity)}">${esc(t(`rarity.${reward.rarity}`))}</span>
+          </div>`).join("")}
+      </div>
+    </section>`;
+}
+
+function renderProgressionPanel(data, motion) {
+  const progression = data.progression || {};
+  const activeSystems = Math.min(3, Math.max(1, Math.ceil(Number(progression.level || 1) / 2)));
+  return `
+    <section class="panel progression-panel">
+      <div class="section-head">
+        <div><p class="eyebrow">${esc(t("progression.kicker"))}</p><h3>${esc(t("progression.title"))}</h3></div>
+        <span class="level-badge">${esc(t("progression.level_short", { level: progression.level }))}</span>
+      </div>
+      <div class="progression-layout">
+        <div class="recovery-system" aria-label="${esc(t("progression.systems_label"))}">
+          ${recoveryNode("brain", "progression.brain", activeSystems >= 1)}
+          ${recoveryNode("lungs", "progression.breath", activeSystems >= 2)}
+          ${recoveryNode("heart", "progression.heart", activeSystems >= 3)}
+        </div>
+        <div class="level-copy">
+          <strong>${esc(t(progression.title_key))}</strong>
+          <p>${esc(t(progression.body_key))}</p>
+          <div class="xp-row"><span id="xpValueAnimated">${esc(t("progression.xp_value", { xp: Math.round(motion.xpFrom) }))}</span><span>${esc(progression.max_level ? t("progression.max_level") : t("progression.xp_to_next", { xp: progression.remaining_xp }))}</span></div>
+          <div class="progress-bar xp-progress"><div class="progress-fill" id="xpProgressAnimated" style="width:${motion.xpPercentFrom}%"></div></div>
+        </div>
+      </div>
+    </section>`;
+}
+
+function renderMoneyTab(data, motion, currency) {
+  const moneyData = data.money || {};
+  const goal = moneyData.goal || {};
+  return `
+    ${renderGoalVault(data, currency, false)}
+    <section class="panel money-signal-panel">
+      <div class="section-head">
+        <div><p class="eyebrow">${esc(t("dashboard.money_kicker"))}</p><h3>${esc(t("dashboard.money_title"))}</h3></div>
+        <span class="badge">${esc(goal.eta_date ? t("dashboard.goal_eta", { date: formatGoalDate(goal.eta_date) }) : t("dashboard.money_last_week"))}</span>
+      </div>
+      <div class="money-metrics">
+        <div class="money-metric primary"><span>${esc(t("dashboard.money_returned"))}</span><strong>${money(moneyData.saved_total, currency)}</strong></div>
+        <div class="money-metric"><span>${esc(t("dashboard.money_daily_rate"))}</span><strong>${money(moneyData.daily_rate, currency)}</strong></div>
+        <div class="money-metric"><span>${esc(t("dashboard.money_month_projection"))}</span><strong>${money(moneyData.month_projection, currency)}</strong></div>
+      </div>
+      <div class="money-reframe">
+        <span class="icon-token token-green">${icon("money")}</span>
+        <p>${esc(t("dashboard.money_reframe", { days: Number(data.reactor.control_days || 0), amount: money(moneyData.saved_total, currency), target: oldHabitSpendTarget(data) }))}</p>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="section-head">
+        <div><p class="eyebrow">${esc(t("dashboard.treats_kicker"))}</p><h3>${esc(t("dashboard.treats_title"))}</h3></div>
+        <span class="badge">${esc(t("dashboard.treats_aside"))}</span>
+      </div>
+      <p class="muted">${esc(t("dashboard.treats_not_instead", { goal: goal.title || t("dashboard.personal_goal") }))}</p>
+      <div class="treat-grid">
+        ${(moneyData.treats || []).map((treat) => `
+          <div class="treat-card ${treat.unlocked ? "unlocked" : "locked"}">
+            <span class="icon-token ${treat.unlocked ? "token-gold" : ""}">${icon(treatIcon(treat))}</span>
+            <strong>${esc(t(treat.title_key))}</strong>
+            <span>${treat.unlocked ? esc(t("dashboard.treat_available")) : esc(t("dashboard.treat_remaining", { amount: money(treat.remaining, currency) }))}</span>
+            <span class="rarity">${money(treat.amount, currency)}</span>
+          </div>`).join("")}
+      </div>
+    </section>`;
+}
+
+function renderProtectionTab(data, recoveryStore, startupRisk, dailyRisk) {
+  const hasSmoking = data.habit_types.includes("smoking");
+  const hasAlcohol = data.habit_types.includes("alcohol");
+  const smokingUi = dashboardSmokingUi(data);
+  return `
+    <section class="action-grid">
+      <button id="cravingBtn" class="craving-button">
+        <span class="button-content">
+          <span class="button-icon">${icon("shield")}</span>
+          <span><strong>${esc(t("craving.button"))}</strong><small>${esc(t("craving.button_subtitle"))}</small></span>
+        </span>
+      </button>
+      <button id="shareBtn" class="share-button">
+        <span class="button-content">
+          <span class="button-icon">${icon("reactor")}</span>
+          <span><strong>${esc(t("share.button"))}</strong><small>${esc(t("share.button_subtitle"))}</small></span>
+        </span>
+      </button>
+    </section>
+    ${renderMedicalRiskBanner(startupRisk)}
+    ${renderDailyRiskPanel(dailyRisk)}
+    ${renderReductionPlanPanel(data, recoveryStore, startupRisk)}
+    ${renderChainProtectionPanel(dailyRisk, recoveryStore)}
+    ${renderMentorPanel(data, recoveryStore, dailyRisk)}
+    ${renderImpulsePanel(data)}
+    ${renderInsightsPanel(data)}
+    <section class="panel daily-check-panel">
+      <div class="section-head">
+        <div><p class="eyebrow">${esc(t("dashboard.daily_kicker"))}</p><h3>${esc(t("dashboard.today"))}</h3></div>
+      </div>
+      <div class="incident-grid">
+        ${hasSmoking ? `<button class="danger-button" data-incident="smoking">${icon(smokingUi.icon)}${esc(t(smokingUi.incidentKey))}</button>` : ""}
+        ${hasAlcohol ? `<button class="danger-button" data-incident="alcohol">${icon("alcohol")}${esc(t("incident.drank"))}</button>` : ""}
+      </div>
+    </section>`;
+}
+
+function renderDashboardView() {
+  const data = state.dashboard;
+  if (!data) return renderBoot();
+  const tab = ["home", "progress", "money", "protection"].includes(state.dashTab) ? state.dashTab : "home";
+  state.dashTab = tab;
+  const progression = data.progression || { level: 1, xp: data.stats.xp || 0, progress_percent: 0, title_key: "progression.levels.spark.title" };
+  const motion = dashboardMotion(data);
   const currency = data.money.goal.currency || "EUR";
-  const missions = data.missions || [];
-  const missionSummary = data.missions_summary || { completed: 0, total: missions.length, percent: 0 };
   const recoveryStore = loadRecoveryStore(data);
   const startupRisk = startupRiskScore(recoveryStore.recoveryProfile);
   const dailyRisk = calculateDailyRisk(recoveryStore.recoveryProfile, recoveryStore.dailyCheckins, recoveryStore.incidents, new Date());
   const healthReactor = calculateHealthReactor(data, recoveryStore);
+  const tabBody = tab === "progress"
+    ? renderProgressTab(data, motion, currency, healthReactor)
+    : tab === "money"
+      ? renderMoneyTab(data, motion, currency)
+      : tab === "protection"
+        ? renderProtectionTab(data, recoveryStore, startupRisk, dailyRisk)
+        : renderHomeTab(data, motion, currency);
 
   app.innerHTML = `
     <div class="topbar">
@@ -2110,158 +2545,21 @@ function renderDashboardView() {
         <button class="icon-button" id="logoutBtn" aria-label="${esc(t("settings.logout"))}">${icon("log-out")}</button>
       </div>
     </div>
-    <main class="dashboard-grid">
-      <section class="hero-card glass-card">
-        <div class="ring-wrap">
-          <svg class="reactor-svg" viewBox="0 0 260 260" aria-label="${esc(t("dashboard.progress_ring"))}">
-            <circle class="ring-back" cx="130" cy="130" r="${radius}"></circle>
-            <circle class="ring-ticks" cx="130" cy="130" r="${radius}"></circle>
-            <circle class="ring-progress" cx="130" cy="130" r="${radius}" style="stroke-dasharray:${circumference};stroke-dashoffset:${offset};"></circle>
-            <circle class="ring-inner" cx="130" cy="130" r="62"></circle>
-          </svg>
-          <div class="ring-center">
-            <div>
-              <div class="status-pill">${esc(t(data.reactor.status_key))}</div>
-              <strong id="reactorPercentValue">${Math.round(motion.reactorFrom)}%</strong>
-              <span>${esc(t("dashboard.reactor"))}</span>
-              ${motion.hadPrevious && percent > motion.reactorFrom ? `<span class="progress-delta">${esc(t("dashboard.progress_since_visit", { percent: percent - motion.reactorFrom }))}</span>` : ""}
-            </div>
-          </div>
-        </div>
-        <div class="hero-copy">
-          <p class="eyebrow">${esc(t("dashboard.control_active", { name: data.user.name }))}</p>
-          <h2>${esc(t("dashboard.status_line"))}</h2>
-          <p class="hero-quote personalized-quote"><span>${esc(t("dashboard.personal_signal"))}</span>${esc(personalizedMentorPhrase())}</p>
-          <div class="chip-grid">
-            <span class="chip">${icon("flame")}${esc(t("dashboard.clean_streak", { days: data.reactor.control_days }))}</span>
-            <span class="chip">${icon("shield")}${esc(t("dashboard.craving_wins", { wins: data.stats.craving_wins }))}</span>
-            <span class="chip">${icon("trophy")}${esc(t("progression.level_short", { level: progression.level }))}</span>
-          </div>
-          <div class="mission-card">
-            <div class="icon-token token-gold">${icon("star")}</div>
-            <div>
-              <p class="eyebrow">${esc(t("dashboard.missions_kicker"))}</p>
-              <strong>${esc(t("dashboard.missions_progress", { done: missionSummary.completed, total: missionSummary.total }))}</strong>
-              <p class="muted">${esc(t("dashboard.missions_text"))}</p>
-            </div>
-          </div>
-          ${renderNextSignal(data)}
-        </div>
-      </section>
-
-      <section class="action-grid">
-        <button id="cravingBtn" class="craving-button">
-          <span class="button-content">
-            <span class="button-icon">${icon("shield")}</span>
-            <span><strong>${esc(t("craving.button"))}</strong><small>${esc(t("craving.button_subtitle"))}</small></span>
-          </span>
-        </button>
-        <button id="shareBtn" class="share-button">
-          <span class="button-content">
-            <span class="button-icon">${icon("reactor")}</span>
-            <span><strong>${esc(t("share.button"))}</strong><small>${esc(t("share.button_subtitle"))}</small></span>
-          </span>
-        </button>
-      </section>
-
-      ${renderRecoveryVisual(data)}
-
-      ${renderMedicalRiskBanner(startupRisk)}
-
-      ${renderDailyRiskPanel(dailyRisk)}
-
-      ${renderReductionPlanPanel(data, recoveryStore, startupRisk)}
-
-      ${renderChainProtectionPanel(dailyRisk, recoveryStore)}
-
-      ${renderMentorPanel(data, recoveryStore, dailyRisk)}
-
-      ${renderImpulsePanel(data)}
-
-      ${renderGrowthPanels(data, currency, motion)}
-
-      ${renderHealthReactorPanel(healthReactor)}
-
-      ${renderMissionPanel(data)}
-
-      <section class="stat-grid">
-        ${hasSmoking ? statCard(smokingUi.icon, smokingUi.token, t(smokingUi.withoutKey), duration(data.habits.smoking.hours), t("dashboard.series_days", { days: data.habits.smoking.days })) : ""}
-        ${hasAlcohol ? statCard("alcohol", "token-blue", t("dashboard.without_alcohol"), duration(data.habits.alcohol.hours), t("dashboard.series_days", { days: data.habits.alcohol.days })) : ""}
-        ${statCard("money", "token-green", t("dashboard.saved"), money(data.money.saved_total, currency), t("dashboard.saved_today", { amount: money(data.money.saved_today, currency) }))}
-        ${statCard("trophy", "token-violet", t("dashboard.level"), t(progression.title_key), t("progression.level_xp", { level: progression.level, xp: progression.xp }))}
-      </section>
-
-      <section class="two-column">
-        <section class="panel">
-          <div class="section-head">
-            <div><p class="eyebrow">${esc(t("dashboard.goal_kicker"))}</p><h3>${esc(t("dashboard.goal_title"))}</h3></div>
-            <span class="badge">${esc(data.money.goal.progress_percent)}%</span>
-          </div>
-          <div class="goal-box">
-            <div class="goal-row">
-              <div><span class="muted">${esc(t("dashboard.goal"))}</span><h3>${esc(data.money.goal.title || t("dashboard.personal_goal"))}</h3></div>
-              <div class="goal-amounts"><strong>${money(data.money.saved_total, currency)}</strong><small>${esc(t("dashboard.of_goal", { amount: money(data.money.goal.target_amount, currency) }))}</small></div>
-            </div>
-            <div class="progress-bar"><div class="progress-fill" style="width:${data.money.goal.progress_percent}%"></div></div>
-            <p class="muted">${esc(t("dashboard.goal_remaining", { amount: money(data.money.goal.remaining, currency) }))}</p>
-          </div>
-        </section>
-        <section class="panel daily-check-panel">
-          <div class="section-head">
-            <div><p class="eyebrow">${esc(t("dashboard.daily_kicker"))}</p><h3>${esc(t("dashboard.today"))}</h3></div>
-            <span class="badge">${esc(t("dashboard.checkin"))}</span>
-          </div>
-          <div class="check-grid">
-            ${hasSmoking ? `<button class="secondary-button" data-checkin="smoke">${icon(smokingUi.icon)}${esc(t(smokingUi.cleanKey))}</button>` : ""}
-            ${hasAlcohol ? `<button class="secondary-button" data-checkin="alcohol">${icon("alcohol")}${esc(t("dashboard.mark_alcohol_clean"))}</button>` : ""}
-          </div>
-          <div style="height:10px"></div>
-          <div class="incident-grid">
-            ${hasSmoking ? `<button class="danger-button" data-incident="smoking">${icon(smokingUi.icon)}${esc(t(smokingUi.incidentKey))}</button>` : ""}
-            ${hasAlcohol ? `<button class="danger-button" data-incident="alcohol">${icon("alcohol")}${esc(t("incident.drank"))}</button>` : ""}
-          </div>
-        </section>
-      </section>
-
-      ${renderInsightsPanel(data)}
-
-      <section class="panel">
-        <div class="section-head"><div><p class="eyebrow">${esc(t("dashboard.treats_kicker"))}</p><h3>${esc(t("dashboard.treats_title"))}</h3></div></div>
-        <div class="money-reframe treat-reframe">
-          <span class="icon-token token-green">${icon("money")}</span>
-          <p>${esc(t("dashboard.money_reframe", { days: Number(data.reactor.control_days || 0), amount: money(data.money.saved_total, currency), target: oldHabitSpendTarget(data) }))}</p>
-        </div>
-        <div class="treat-grid">
-          ${data.money.treats.map((treat) => `
-            <div class="treat-card ${treat.unlocked ? "unlocked" : "locked"}">
-              <strong>${esc(t(treat.title_key))}</strong>
-              <span>${treat.unlocked ? esc(t("dashboard.treat_available")) : esc(t("dashboard.treat_remaining", { amount: money(treat.remaining, currency) }))}</span>
-              <span class="rarity">${money(treat.amount, currency)}</span>
-            </div>`).join("")}
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="section-head">
-          <div><p class="eyebrow">${esc(t("dashboard.rewards_kicker"))}</p><h3>${esc(t("dashboard.rewards_title"))}</h3></div>
-          <span class="badge">${data.reactor.next_reward ? esc(t("dashboard.next_reward", { reward: t(data.reactor.next_reward.title_key) })) : esc(t("dashboard.all_rewards"))}</span>
-        </div>
-        <div class="rewards-grid">
-          ${data.rewards.map((reward) => `
-            <div class="reward-card ${reward.unlocked ? "unlocked" : "locked"}">
-              <div class="icon-token ${reward.unlocked ? "token-violet" : ""}">${icon("trophy")}</div>
-              <strong>${esc(t(reward.title_key))}</strong>
-              <span>${esc(t(reward.description_key))}</span>
-              <span class="rarity ${esc(reward.rarity)}">${esc(t(`rarity.${reward.rarity}`))}</span>
-            </div>`).join("")}
-        </div>
-      </section>
+    <nav class="dash-tabs" aria-label="${esc(t("navigation.label"))}">
+      ${dashTabButton("home", "home", t("navigation.home"))}
+      ${dashTabButton("progress", "trophy", t("navigation.progress"))}
+      ${dashTabButton("money", "money", t("navigation.money"))}
+      ${dashTabButton("protection", "shield", t("navigation.protection"))}
+    </nav>
+    <main class="dashboard-grid dash-tab-${tab}">
+      ${tabBody}
     </main>
+    ${renderSosFab()}
     <nav class="mobile-nav" aria-label="${esc(t("navigation.label"))}">
-      <button class="active" id="mobileHome" type="button">${icon("reactor")}<span>${esc(t("navigation.home"))}</span></button>
-      <button id="mobileProgress" type="button">${icon("trophy")}<span>${esc(t("navigation.progress"))}</span></button>
-      <button class="notification-anchor" id="mobileSocial" type="button">${icon("users")}<span>${esc(t("navigation.social"))}</span><b class="unread-badge" data-social-unread hidden>0</b></button>
-      <button id="mobileProfile" type="button">${icon("settings")}<span>${esc(t("navigation.profile"))}</span></button>
+      <button class="${tab === "home" ? "active" : ""}" data-dash-tab="home" type="button">${icon("home")}<span>${esc(t("navigation.home"))}</span></button>
+      <button class="${tab === "progress" ? "active" : ""}" data-dash-tab="progress" type="button">${icon("trophy")}<span>${esc(t("navigation.progress"))}</span></button>
+      <button class="${tab === "money" ? "active" : ""}" data-dash-tab="money" type="button">${icon("money")}<span>${esc(t("navigation.money"))}</span></button>
+      <button class="${tab === "protection" ? "active" : ""}" data-dash-tab="protection" type="button">${icon("shield")}<span>${esc(t("navigation.protection"))}</span></button>
     </nav>
     ${dashboardNoticeToast()}
     <div class="social-toast-stack" id="socialToastStack" aria-live="polite"></div>`;
@@ -2271,13 +2569,19 @@ function renderDashboardView() {
     requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "auto" }));
   }
 
-  app.querySelector("#socialBtn").addEventListener("click", () => openSocialModal("feed"));
-  app.querySelector("#journalBtn").addEventListener("click", openJournalModal);
-  app.querySelector("#notificationBtn").addEventListener("click", () => openSocialModal("notifications"));
-  app.querySelector("#settingsBtn").addEventListener("click", () => { state.screen = "settings"; state.notice = ""; render(); });
-  app.querySelector("#logoutBtn").addEventListener("click", logout);
-  app.querySelector("#cravingBtn").addEventListener("click", openCraving);
-  app.querySelector("#shareBtn").addEventListener("click", openShareModal);
+  app.querySelector("#socialBtn")?.addEventListener("click", () => openSocialModal("feed"));
+  app.querySelector("#journalBtn")?.addEventListener("click", openJournalModal);
+  app.querySelector("#notificationBtn")?.addEventListener("click", () => openSocialModal("notifications"));
+  app.querySelector("#settingsBtn")?.addEventListener("click", () => { state.screen = "settings"; state.notice = ""; render(); });
+  app.querySelector("#logoutBtn")?.addEventListener("click", logout);
+  app.querySelector("#cravingBtn")?.addEventListener("click", openCraving);
+  app.querySelector("#shareBtn")?.addEventListener("click", openShareModal);
+  app.querySelector("#sosFab")?.addEventListener("click", openCraving);
+  app.querySelectorAll("[data-dash-tab]").forEach((button) => button.addEventListener("click", () => setDashTab(button.dataset.dashTab)));
+  app.querySelectorAll("[data-calendar-range]").forEach((button) => button.addEventListener("click", () => {
+    state.calendarRange = Number(button.dataset.calendarRange) === 30 ? 30 : 7;
+    render();
+  }));
   app.querySelectorAll("[data-checkin]").forEach((button) => button.addEventListener("click", () => saveCheckin(button.dataset.checkin)));
   app.querySelectorAll("[data-incident]").forEach((button) => button.addEventListener("click", () => openIncident(button.dataset.incident)));
   app.querySelectorAll("[data-mission-action]").forEach((button) => button.addEventListener("click", () => handleMissionAction(button.dataset.missionAction)));
@@ -2286,12 +2590,9 @@ function renderDashboardView() {
   app.querySelectorAll("[data-chain-action]").forEach((button) => button.addEventListener("click", () => handleChainAction(button.dataset.chainAction)));
   app.querySelectorAll("[data-mentor-topic]").forEach((button) => button.addEventListener("click", () => openMentorModal(button.dataset.mentorTopic)));
   app.querySelectorAll("[data-recovery-system]").forEach((button) => button.addEventListener("click", () => openRecoverySystemModal(button.dataset.recoverySystem)));
+  app.querySelectorAll("[data-quiet-nudge]").forEach((button) => button.addEventListener("click", () => sendQuietNudge(button.dataset.quietNudge)));
   app.querySelector("#dailyCheckinDetailed")?.addEventListener("click", openDailyCheckinModal);
   app.querySelector("#chainProtectionSos")?.addEventListener("click", openCraving);
-  app.querySelector("#mobileHome").addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
-  app.querySelector("#mobileProgress").addEventListener("click", () => app.querySelector(".progression-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  app.querySelector("#mobileSocial").addEventListener("click", () => openSocialModal("feed"));
-  app.querySelector("#mobileProfile").addEventListener("click", () => { state.screen = "settings"; state.notice = ""; render(); });
   app.querySelector("#dismissDashboardNotice")?.addEventListener("click", () => {
     state.notice = "";
     render();
@@ -2689,7 +2990,14 @@ function openDailyCheckinModal() {
 
 function recoverySystemProgress(hours, targetHours) {
   const ratio = Math.min(1, Math.max(0, Number(hours || 0)) / Math.max(1, Number(targetHours || 1)));
-  return Math.round(Math.sqrt(ratio) * 100);
+  return Math.round(ratio * 100);
+}
+
+function recoveryHorizonKey(targetHours) {
+  if (targetHours >= 8760) return "health_visual.horizon_year";
+  if (targetHours >= 2160) return "health_visual.horizon_months";
+  if (targetHours >= 336) return "health_visual.horizon_weeks";
+  return "health_visual.horizon_days";
 }
 
 function recoveryVisualModel(data) {
@@ -2716,6 +3024,7 @@ function recoveryVisualModel(data) {
     code,
     icon: iconName,
     progress: recoverySystemProgress(hours, targets[mode][code] || 336),
+    horizon: t(recoveryHorizonKey(targets[mode][code] || 336)),
     side: index < 3 ? "left" : "right"
   }));
   const progress = Math.round(systems.reduce((sum, system) => sum + system.progress, 0) / systems.length);
@@ -2753,103 +3062,52 @@ function recoveryMotivationCards(model) {
 
 function renderRecoveryVisual(data) {
   const model = recoveryVisualModel(data);
-  const nodePositions = [
-    ["14%", "20%"],
-    ["74%", "18%"],
-    ["82%", "50%"],
-    ["67%", "78%"],
-    ["23%", "78%"],
-    ["8%", "50%"]
-  ];
-  const recoveryMetrics = model.systems.map((system, index) => ({
-    id: system.code,
-    icon: system.icon,
-    label: t(`health_visual.systems.${system.code}.title`),
-    value: system.progress,
-    x: nodePositions[index]?.[0] || "50%",
-    y: nodePositions[index]?.[1] || "50%"
-  }));
-  const motivationCards = recoveryMotivationCards(model);
   const next = recoveryNextSystem(model);
+  const zoneMap = {
+    brain: ["18%", "16%"],
+    lungs: ["78%", "28%"],
+    heart: ["16%", "42%"],
+    detox: ["80%", "54%"],
+    immunity: ["16%", "68%"],
+    sleep: ["78%", "80%"]
+  };
+  const bodySrc = apiPath(`/assets/img/living-contour-body.png?v=${encodeURIComponent(boot.assetVersion || "43")}`);
 
   return `
-    <section class="panel recovery-visual-panel recovery-reference-panel" style="--recovery-percent:${model.progress}%">
-      <div class="recovery-contour-card">
+    <section class="panel recovery-visual-panel recovery-reference-panel">
+      <div class="recovery-reference-shell">
         <div class="recovery-reference-head">
           <p class="eyebrow">${esc(t("health_visual.kicker"))}</p>
           <h3>${esc(t("health_visual.title"))}</h3>
           <span class="mode-pill">${icon("reactor")}${esc(t(`health_visual.mode_${model.mode}`))}</span>
         </div>
-
-        <div class="recovery-contour-layout">
-          <div class="recovery-support-column">
-            <div class="recovery-support-visual" aria-label="${esc(t("health_visual.figure_label"))}">
-              <div class="support-grid-layer" aria-hidden="true"></div>
-              <div class="support-orbit-rings" aria-hidden="true"><span></span><span></span><span></span></div>
-              <div class="support-pulse-line" aria-hidden="true"></div>
-              <div class="support-core" aria-hidden="true">
-                <span class="meter-reactor-glow" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="support-core-icon">${icon("reactor")}</span>
-                <strong>${model.progress}<small>%</small></strong>
-                <em>${esc(t("health_visual.support_progress"))}</em>
-              </div>
-              <div class="support-node-cloud">
-                ${recoveryMetrics.map((metric, index) => `
-                  <button
-                    class="support-system-node health-system-${esc(metric.id)}"
-                    type="button"
-                    data-recovery-system="${esc(metric.id)}"
-                    style="--node-x:${esc(metric.x)};--node-y:${esc(metric.y)};--system-progress:${metric.value / 100};--node-delay:${index * -.45}s"
-                  >
-                    <span>${icon(metric.icon)}</span>
-                    <b>${esc(metric.value)}%</b>
-                    <small>${esc(metric.label)}</small>
-                  </button>`).join("")}
-              </div>
-            </div>
-            <div class="support-focus-card">
-              <span class="icon-token">${icon(next.icon)}</span>
-              <div>
-                <small>${esc(t("health_visual.next_focus"))}</small>
-                <strong>${esc(t(`health_visual.systems.${next.code}.title`))}</strong>
-                <p>${esc(t("health_visual.next_focus_body", { system: t(`health_visual.systems.${next.code}.title`) }))}</p>
-              </div>
-            </div>
-          </div>
-
-          <aside class="recovery-contour-ui">
-            <div class="recovery-progress-card">
-              <span>${icon("bolt")}${esc(t("health_visual.progress_card"))}</span>
-              <strong>${esc(duration(model.hours))}</strong>
-              <small>${esc(t("health_visual.now"))}</small>
-            </div>
-
-            <div class="recovery-motivation-stack">
-              ${motivationCards.map((card) => `
-                <button class="recovery-motivation-card" type="button" data-recovery-system="${esc(card.code)}">
-                  <span class="icon-token">${icon(card.icon)}</span>
-                  <div>
-                    <strong>${esc(card.title)}</strong>
-                    <p>${esc(card.body)}</p>
-                  </div>
-                  <b>${esc(card.value)}</b>
-                </button>`).join("")}
-            </div>
-
-            <div class="recovery-system-list">
-              ${recoveryMetrics.map((metric) => `
-                <button class="recovery-system-row health-system-${esc(metric.id)}" type="button" data-recovery-system="${esc(metric.id)}" style="--system-progress:${metric.value / 100}">
-                  <span class="icon-token">${icon(metric.icon)}</span>
-                  <div class="recovery-system-copy">
-                    <div><strong>${esc(metric.label)}</strong><span>${esc(t("health_visual.stage_percent", { percent: metric.value }))}</span></div>
-                    <div class="recovery-system-track"><i></i></div>
-                    <small>${esc(t("health_visual.open_system"))}</small>
-                  </div>
-                </button>`).join("")}
-            </div>
-          </aside>
+        <div class="recovery-reference-visual" aria-label="${esc(t("health_visual.figure_label"))}">
+          <div class="contour-scene-layer contour-grid-layer" aria-hidden="true"></div>
+          <div class="contour-scene-layer contour-rings" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div class="contour-energy-column" aria-hidden="true"></div>
+          <div class="contour-body-aura" aria-hidden="true"></div>
+          <img class="recovery-reference-image" src="${esc(bodySrc)}" alt="">
+          <div class="contour-scan-beam" aria-hidden="true"><span></span></div>
+          <div class="contour-platform" aria-hidden="true"></div>
+          ${model.systems.map((system) => {
+            const pos = zoneMap[system.code] || ["50%", "50%"];
+            return `
+              <button class="contour-zone health-system-${esc(system.code)}" type="button" data-recovery-system="${esc(system.code)}" style="--zone-x:${esc(pos[0])};--zone-y:${esc(pos[1])}">
+                <span>${icon(system.icon)}</span>
+                <strong>${esc(t(`health_visual.systems.${system.code}.title`))}</strong>
+                <small>${esc(t("health_visual.zone_progress", { percent: system.progress, horizon: system.horizon }))}</small>
+              </button>`;
+          }).join("")}
         </div>
-
+        <div class="support-focus-card">
+          <span class="icon-token">${icon(next.icon)}</span>
+          <div>
+            <small>${esc(t("health_visual.next_focus"))}</small>
+            <strong>${esc(t(`health_visual.systems.${next.code}.title`))}</strong>
+            <p>${esc(t("health_visual.next_focus_body", { system: t(`health_visual.systems.${next.code}.title`) }))}</p>
+          </div>
+        </div>
+        <p class="recovery-honest-note">${esc(t("health_visual.honest_note"))}</p>
         <div class="recovery-reference-summary">
           <span class="stage-upgrade">${icon("bolt")}</span>
           <div class="stage-copy">
@@ -2972,6 +3230,8 @@ function renderMissionPanel(data) {
   const missions = data.missions || [];
   const summary = data.missions_summary || { completed: 0, total: missions.length, percent: 0 };
   if (!missions.length) return "";
+  const core = missions.filter((mission) => mission.core);
+  const rest = missions.filter((mission) => !mission.core);
 
   return `
     <section class="panel mission-panel">
@@ -2983,7 +3243,8 @@ function renderMissionPanel(data) {
         <div class="progress-bar"><div class="progress-fill" style="width:${Number(summary.percent || 0)}%"></div></div>
       </div>
       <div class="mission-list">
-        ${missions.map(renderMissionItem).join("")}
+        ${(core.length ? core : missions).map(renderMissionItem).join("")}
+        ${rest.length && core.length ? rest.map(renderMissionItem).join("") : ""}
       </div>
     </section>`;
 }
@@ -2995,7 +3256,7 @@ function renderMissionItem(mission) {
     : t(mission.reward_key);
 
   return `
-    <article class="daily-mission ${completed ? "completed" : ""}">
+    <article class="daily-mission ${completed ? "completed" : ""} ${mission.core ? "is-core" : ""} ${mission.optional ? "is-optional" : ""}">
       <span class="mission-energy-pulse" aria-hidden="true"></span>
       <div class="mission-check">${completed ? icon("shield") : icon(mission.icon || "star")}</div>
       <div>
@@ -3005,13 +3266,13 @@ function renderMissionItem(mission) {
       <div class="mission-meta">
         <span class="mission-reward">${esc(reward)}</span>
         <small>${esc(t(completed ? "dashboard.mission_done" : "dashboard.mission_open"))}</small>
-        ${!completed && mission.action ? `<button class="mission-action" type="button" data-mission-action="${esc(mission.action)}">${esc(missionActionLabel(mission.action))}</button>` : ""}
+        ${!completed && mission.action ? `<button class="mission-action" type="button" data-mission-action="${esc(mission.action)}">${esc(missionActionLabel(mission.action, mission))}</button>` : ""}
       </div>
     </article>`;
 }
 
-function missionActionLabel(action) {
-  if (action?.startsWith("complete:")) return t("dashboard.mission_action_complete");
+function missionActionLabel(action, mission = {}) {
+  if (mission.self_report || action?.startsWith("complete:")) return t("dashboard.mission_action_self_report");
   return t(`dashboard.mission_action_${action}`);
 }
 
@@ -3101,7 +3362,7 @@ function handleImpulseAction(action) {
     return;
   }
   if (action === "checkin") {
-    app.querySelector(".daily-check-panel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setDashTab("home");
     return;
   }
   openCommitmentMission();
@@ -3168,7 +3429,8 @@ function openImpulseFocusGame() {
 
 function handleMissionAction(action) {
   if (action === "checkin") {
-    app.querySelector(".daily-check-panel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setDashTab("home");
+    requestAnimationFrame(() => app.querySelector(".daily-check-panel")?.scrollIntoView({ behavior: "smooth", block: "center" }));
     return;
   }
   if (action === "craving") {
@@ -3215,7 +3477,7 @@ function openMissionRewardModal(mission = {}) {
         <p class="muted">${esc(t("dashboard.mission_reward_body"))}</p>
         <div class="mission-reward-stats">
           <span>${icon("star")}<strong>${esc(t("dashboard.mission_reward_xp_value", { xp }))}</strong></span>
-          <span>${icon("bolt")}<strong>${esc(t("dashboard.mission_reward_energy_value", { energy }))}</strong></span>
+          ${energy > 0 ? `<span>${icon("bolt")}<strong>${esc(t("dashboard.mission_reward_energy_value", { energy }))}</strong></span>` : ""}
         </div>
         <button class="primary-button full" id="acceptMissionReward" type="button">${esc(t("dashboard.mission_reward_continue"))}</button>
       </div>
@@ -3360,7 +3622,7 @@ function openJournalModal() {
         <p class="eyebrow">${esc(t("dashboard.logs_kicker"))}</p>
         <h2>${esc(t("dashboard.logs_title"))}</h2>
         <div class="log-list journal-list">
-          ${logs.length ? logs.map(renderLog).join("") : `<p class="muted">${esc(t("dashboard.empty_logs"))}</p>`}
+          ${logs.length ? logs.map(renderLog).join("") : `<div class="empty-state-copy">${icon("star")}<p>${esc(t("dashboard.empty_logs"))}</p></div>`}
         </div>
       </div>
     </div>`;
@@ -3410,7 +3672,7 @@ function renderSocialModal() {
       ${socialTab("friends", t("social.friends"), data.following?.length || 0)}
       ${socialTab("notifications", t("social.notifications"), data.unread_count || 0)}
     </div>
-    ${state.social.notice ? `<div class="alert">${esc(state.social.notice)}</div>` : ""}
+    ${state.social.notice ? renderAlert(state.social.notice, "success") : ""}
     ${state.social.view === "feed" ? renderSocialFeed(data.feed || []) : ""}
     ${state.social.view === "search" ? renderSocialSearch() : ""}
     ${state.social.view === "invite" ? renderSocialInvite() : ""}
@@ -3432,7 +3694,8 @@ function renderSocialFeed(feed) {
   return `
     <div class="social-feed">
       ${feed.length ? feed.map(renderSocialEvent).join("") : `
-        <div class="empty-social">
+        <div class="empty-social empty-state-copy">
+          ${icon("users")}
           <strong>${esc(t("social.empty_feed_title"))}</strong>
           <span>${esc(t("social.empty_feed_body"))}</span>
         </div>`}
@@ -3669,6 +3932,7 @@ function socialNotificationTitle(notification) {
   if (notification.type === "follow") return t("social.notice_follow", { name });
   if (notification.type === "like") return t("social.notice_like", { name });
   if (notification.type === "support") return t("social.notice_support", { name });
+  if (notification.type === "quiet_checkin") return t("social.notice_quiet_checkin", { name });
   return t("social.notice_generic", { name });
 }
 
@@ -3683,14 +3947,37 @@ function initials(name) {
 }
 
 async function saveCheckin(type) {
+  const today = state.dashboard?.today_checkin || {};
+  const habits = state.dashboard?.habit_types || [];
+  if (state.checkinBusy) return;
+  if (type === "smoke" && today.smoke_clean) return;
+  if (type === "alcohol" && today.alcohol_clean) return;
+  if (type === "all" && today.done) return;
+  state.checkinBusy = true;
   try {
-    const body = { smoke_clean: type === "smoke", alcohol_clean: type === "alcohol" };
+    const body = {
+      smoke_clean: type === "smoke" || (type === "all" && habits.includes("smoking")),
+      alcohol_clean: type === "alcohol" || (type === "all" && habits.includes("alcohol"))
+    };
     const data = await api("/api/checkin", { method: "POST", body });
     state.dashboard = data.dashboard;
     state.notice = t("dashboard.checkin_saved");
-    render();
   } catch (error) {
     state.notice = "";
+    state.error = error.message;
+  } finally {
+    state.checkinBusy = false;
+    render();
+  }
+}
+
+async function sendQuietNudge(userId) {
+  try {
+    const data = await api("/api/social/quiet-nudge", { method: "POST", body: { user_id: Number(userId) } });
+    if (data.dashboard) state.dashboard = data.dashboard;
+    state.notice = t("dashboard.quiet_nudged");
+    render();
+  } catch (error) {
     state.error = error.message;
     render();
   }
@@ -3713,8 +4000,8 @@ function renderSettings() {
     </div>
     <section class="panel">
       <div class="section-head"><div><p class="eyebrow">${esc(t("settings.kicker"))}</p><h2>${esc(t("settings.title"))}</h2></div></div>
-      ${state.error ? `<div class="alert">${esc(state.error)}</div>` : ""}
-      ${state.notice ? `<div class="alert success">${esc(state.notice)}</div>` : ""}
+      ${state.error ? renderAlert(state.error) : ""}
+        ${state.notice ? renderAlert(state.notice, "success") : ""}
       <form id="settingsForm" class="form-grid">
         <div class="settings-section">
           <h3>${esc(t("settings.account"))}</h3>

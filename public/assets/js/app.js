@@ -323,6 +323,14 @@ function setDashTab(tab) {
   render();
 }
 
+function resetDashboardScroll() {
+  window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+  document.documentElement.scrollTop = 0;
+  document.body.scrollTop = 0;
+  app.scrollTop = 0;
+  app.scrollLeft = 0;
+}
+
 function dashboardNoticeToast() {
   if (!state.notice) return "";
   return `
@@ -1423,31 +1431,86 @@ function dashboardChromeMq() {
   return window.matchMedia(DASH_CHROME_MQ);
 }
 
+function dashTabsHost() {
+  return document.getElementById("dash-tabs");
+}
+
 function unpinDashboardChrome() {
-  document.querySelectorAll("body > .dash-tabs, body > .sos-fab").forEach((el) => el.remove());
+  document.body.classList.remove("has-dash-chrome");
+  const host = dashTabsHost();
+  if (host) {
+    host.hidden = true;
+    host.replaceChildren();
+    host.style.bottom = "";
+  }
+  document.querySelectorAll("body > .sos-fab, body > .dash-tabs:not(#dash-tabs)").forEach((el) => el.remove());
+  app.style.removeProperty("--dash-tabs-clearance");
 }
 
 function pinDashboardChrome() {
   syncDashboardChrome();
 }
 
+function pinTabsToVisualViewport() {
+  const host = dashTabsHost();
+  if (!host || host.hidden) return;
+  host.style.setProperty("position", "fixed", "important");
+  host.style.setProperty("left", "0px", "important");
+  host.style.setProperty("right", "0px", "important");
+  host.style.setProperty("width", "100%", "important");
+  host.style.setProperty("margin", "0px", "important");
+  host.style.setProperty("transform", "none", "important");
+  const vv = window.visualViewport;
+  const gap = vv ? Math.max(0, window.innerHeight - (vv.offsetTop + vv.height)) : 0;
+  host.style.setProperty("bottom", `${gap}px`, "important");
+}
+
+function syncDashTabClearance() {
+  const host = dashTabsHost();
+  const height = host && !host.hidden ? Math.ceil(host.getBoundingClientRect().height) : 0;
+  app.style.setProperty("--dash-tabs-clearance", `${Math.max(height, 56)}px`);
+}
+
+function bindDashTabButtons(root) {
+  root.querySelectorAll("[data-dash-tab]").forEach((button) => {
+    button.addEventListener("click", () => setDashTab(button.dataset.dashTab));
+  });
+}
+
 function syncDashboardChrome() {
-  const tabs = document.querySelector(".dash-tabs");
+  const host = dashTabsHost();
+  const rendered = app.querySelector("nav.dash-tabs");
   const sos = document.querySelector(".sos-fab");
+  const mobile = state.screen === "dashboard" && dashboardChromeMq().matches;
+  document.body.classList.toggle("has-dash-chrome", mobile);
+
   if (state.screen !== "dashboard") {
     unpinDashboardChrome();
     return;
   }
-  if (!tabs && !sos) return;
 
-  if (dashboardChromeMq().matches) {
-    if (tabs && tabs.parentElement !== document.body) document.body.appendChild(tabs);
+  if (mobile && host) {
+    if (rendered) {
+      host.innerHTML = rendered.innerHTML;
+      rendered.remove();
+    }
+    host.hidden = false;
+    host.setAttribute("aria-label", t("navigation.label"));
+    bindDashTabButtons(host);
     if (sos && sos.parentElement !== document.body) document.body.appendChild(sos);
+    pinTabsToVisualViewport();
+    syncDashTabClearance();
     return;
   }
 
+  if (host) {
+    host.hidden = true;
+    host.replaceChildren();
+    host.style.bottom = "";
+  }
+  app.style.removeProperty("--dash-tabs-clearance");
   const main = app.querySelector("main.dashboard-grid");
-  if (tabs && tabs.parentElement !== app) app.insertBefore(tabs, main);
+  if (rendered && rendered.parentElement !== app && main) app.insertBefore(rendered, main);
   if (sos && sos.parentElement !== app) app.appendChild(sos);
 }
 
@@ -1456,6 +1519,14 @@ function watchDashboardChrome() {
   const onChange = () => syncDashboardChrome();
   if (mq.addEventListener) mq.addEventListener("change", onChange);
   else mq.addListener(onChange);
+  const pin = () => {
+    if (state.screen !== "dashboard" || !dashboardChromeMq().matches) return;
+    pinTabsToVisualViewport();
+    syncDashTabClearance();
+  };
+  window.addEventListener("resize", pin);
+  window.visualViewport?.addEventListener("resize", pin);
+  window.visualViewport?.addEventListener("scroll", pin);
 }
 
 function watchModalChrome() {
@@ -1473,15 +1544,34 @@ function render() {
   return renderDashboardView();
 }
 
-function renderBrand(compact = false) {
+function renderBrand(compact = false, action = "") {
+  const markLabel = action === "back" ? t("common.back") : t("settings.title");
+  const mark = action
+    ? `<button type="button" class="brand-mark brand-mark-button" id="brandMarkBtn" aria-label="${esc(markLabel)}">${icon("reactor")}</button>`
+    : `<div class="brand-mark">${icon("reactor")}</div>`;
   return `
     <div class="brand">
-      <div class="brand-mark">${icon("reactor")}</div>
+      ${mark}
       <div class="brand-title">
         <strong>${esc(t("app.name"))}</strong>
         <span>${esc(compact ? t("app.tagline_short") : t("app.subtitle"))}</span>
       </div>
     </div>`;
+}
+
+function bindBrandMark(action) {
+  app.querySelector("#brandMarkBtn")?.addEventListener("click", () => {
+    if (action === "back") {
+      state.screen = "dashboard";
+      state.error = "";
+      state.notice = "";
+      render();
+      return;
+    }
+    state.screen = "settings";
+    state.notice = "";
+    render();
+  });
 }
 
 function renderLanguagePicker() {
@@ -2590,7 +2680,7 @@ function renderDashboardView() {
 
   app.innerHTML = `
     <div class="topbar">
-      ${renderBrand(true)}
+      ${renderBrand(true, "settings")}
       <div class="top-actions">
         <button class="secondary-button journal-button notification-anchor" id="socialBtn" type="button">${icon("users")}<span>${esc(t("social.button"))}</span><b class="unread-badge" data-social-unread hidden>0</b></button>
         <button class="secondary-button journal-button" id="journalBtn" type="button">${icon("star")}<span>${esc(t("dashboard.journal_button"))}</span></button>
@@ -2617,12 +2707,14 @@ function renderDashboardView() {
 
   if (state.enterDashboardAtTop) {
     state.enterDashboardAtTop = false;
-    requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "auto" }));
+    resetDashboardScroll();
+    requestAnimationFrame(resetDashboardScroll);
   }
 
   app.querySelector("#socialBtn")?.addEventListener("click", () => openSocialModal("feed"));
   app.querySelector("#journalBtn")?.addEventListener("click", openJournalModal);
   app.querySelector("#notificationBtn")?.addEventListener("click", () => openSocialModal("notifications"));
+  bindBrandMark("settings");
   app.querySelector("#settingsBtn")?.addEventListener("click", () => { state.screen = "settings"; state.notice = ""; render(); });
   app.querySelector("#logoutBtn")?.addEventListener("click", logout);
   app.querySelector("#cravingBtn")?.addEventListener("click", openCraving);
@@ -4053,9 +4145,9 @@ function renderSettings() {
   const recoveryStore = loadRecoveryStore(data);
   const recoveryProfile = recoveryStore.recoveryProfile;
   app.innerHTML = `
-    <div class="topbar">
-      ${renderBrand(true)}
-      <button class="secondary-button" id="backDashboard">${esc(t("common.back"))}</button>
+    <div class="topbar settings-topbar">
+      ${renderBrand(true, "back")}
+      <button class="secondary-button topbar-back" id="backDashboard" type="button">${esc(t("common.back"))}</button>
     </div>
     <section class="panel">
       <div class="section-head"><div><p class="eyebrow">${esc(t("settings.kicker"))}</p><h2>${esc(t("settings.title"))}</h2></div></div>
@@ -4152,6 +4244,7 @@ function renderSettings() {
       </form>
     </section>`;
 
+  bindBrandMark("back");
   app.querySelector("#backDashboard").addEventListener("click", () => { state.screen = "dashboard"; state.error = ""; render(); });
   app.querySelector("#logoutSettings").addEventListener("click", logout);
   app.querySelector("#settingsForm").addEventListener("submit", saveSettings);

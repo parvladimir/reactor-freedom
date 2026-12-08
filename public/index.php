@@ -19,7 +19,7 @@ if (str_starts_with($requestPath, '/api/')) {
 
 $basePath = $scriptDir === '/' ? '' : $scriptDir;
 $csrf = Csrf::token();
-$assetVersion = '48';
+$assetVersion = '49';
 ?>
 <!doctype html>
 <html lang="en">
@@ -96,6 +96,7 @@ $assetVersion = '48';
   </svg>
 
   <div id="app" class="app-shell" aria-live="polite"></div>
+  <nav id="dash-tabs" class="dash-tabs" hidden></nav>
   <div id="modal-root"></div>
 
   <script>
